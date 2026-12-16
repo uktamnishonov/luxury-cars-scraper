@@ -136,6 +136,8 @@ CAR_TYPE = {
 
 # Цвета
 COLOR = {
+    "갈색": "Brown",
+    "연금색": "Light Gold",
     "검정색": "Black",
     "녹색": "Green",
     "은하색": "Galaxy",

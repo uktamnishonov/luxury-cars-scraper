@@ -30,6 +30,7 @@ if str(PROJECT_ROOT) not in sys.path:
     sys.path.insert(0, str(PROJECT_ROOT))
 
 from logger.logging import get_parser_logger
+from parser.config.config import MIN_PRICE, MIN_YEAR, NO_LIMIT_BRANDS
 
 logger = get_parser_logger(__name__)
 
@@ -45,16 +46,14 @@ BRAND_YEAR_FILTERS = {
     # "Mercedes-Benz": 2018,  # Shows as "Mercedes-Benz" in data
     # "Porsche": 2018,
     # "Land Rover": 2018,  # Includes Range Rover models
-    "Cadillac": 2020,
+    # "Cadillac": 2022,
 }
 
 # Default minimum year for brands not specified above
-DEFAULT_MIN_YEAR = (
-    2019  # Set to a year (e.g., 2018) to filter all brands, or None to skip
-)
+DEFAULT_MIN_YEAR = MIN_YEAR  # From parser/config/config.py
 
 # Additional filters (set to None to disable)
-MIN_PRICE = None  # Minimum price in 10,000 KRW (e.g., 1000 = 10,000,000 KRW)
+# MIN_PRICE comes from parser/config/config.py, in 10,000 KRW (10000 = 100,000,000 KRW)
 MAX_PRICE = None  # Maximum price
 MAX_MILEAGE = None  # Maximum mileage in km
 MIN_MILEAGE = None  # Minimum mileage in km
@@ -103,6 +102,10 @@ class CarDataFilter:
         self.brand_year_filters = brand_year_filters or BRAND_YEAR_FILTERS
         self.default_min_year = default_min_year or DEFAULT_MIN_YEAR
         self.min_price = min_price or MIN_PRICE
+        # Limits from the config skip supercars, limits given explicitly do not
+        no_limit = set(NO_LIMIT_BRANDS.values())
+        self.no_year_limit = set() if default_min_year else no_limit
+        self.no_price_limit = set() if min_price else no_limit
         self.max_price = max_price or MAX_PRICE
         self.min_mileage = min_mileage or MIN_MILEAGE
         self.max_mileage = max_mileage or MAX_MILEAGE
@@ -132,7 +135,7 @@ class CarDataFilter:
                 return False
 
         # Check default filter
-        elif self.default_min_year is not None:
+        elif self.default_min_year is not None and brand not in self.no_year_limit:
             if year < self.default_min_year:
                 return False
 
@@ -146,7 +149,11 @@ class CarDataFilter:
         if price is None:
             return True  # Don't reject if price is missing
 
-        if self.min_price is not None and price < self.min_price:
+        if (
+            self.min_price is not None
+            and details.get("brand") not in self.no_price_limit
+            and price < self.min_price
+        ):
             return False
 
         if self.max_price is not None and price > self.max_price:
@@ -217,6 +224,10 @@ class CarDataFilter:
 
         if not self.input_file.exists():
             logger.error(f"Input file not found: {self.input_file}")
+            return 0
+
+        if self.output_file.resolve() == self.input_file.resolve():
+            logger.error("Output file must differ from the input file")
             return 0
 
         # Process the file

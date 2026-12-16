@@ -6,7 +6,13 @@
 import re
 from typing import Any, List, Optional
 
-from parser.config.config import IMAGE_BASE_URL, IMAGE_PARAMS
+from parser.config.config import (
+    IMAGE_BASE_URL,
+    IMAGE_PARAMS,
+    MIN_PRICE,
+    MIN_YEAR,
+    NO_LIMIT_BRANDS,
+)
 
 # ==================== ВАШИ КАСТОМНЫЕ ПРАВИЛА ====================
 
@@ -289,11 +295,11 @@ class DataFilter:
 
 # Конфигурация фильтров (включайте/выключайте по необходимости)
 FILTER_CONFIG = {
-    "enabled": False,  # Включить/выключить фильтрацию
-    "min_year": 2020,
+    "enabled": False,  # True = фильтровать всегда, иначе только с --filter
+    "min_year": MIN_YEAR,
     "max_year": None,
     "max_mileage": 100000,  # 100,000 км
-    "min_price": 1000,
+    "min_price": MIN_PRICE,
     "max_price": None,
     "allowed_brands": None,  # None = все бренды, или ['Hyundai', 'Kia']
     "allowed_fuels": None,  # None = все типы, или ['Gasoline', 'Diesel']
@@ -312,8 +318,8 @@ def apply_filters(data: dict, config: dict = FILTER_CONFIG) -> bool:
     Returns:
         True если данные прошли фильтры, False если нет
     """
-    if not config.get("enabled", False):
-        return True
+    if data.get("brand") in NO_LIMIT_BRANDS.values():
+        config = {**config, "min_year": None, "min_price": None}
 
     filters = [
         DataFilter.filter_by_year(data, config.get("min_year"), config.get("max_year")),

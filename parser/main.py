@@ -3,15 +3,6 @@
 """
 
 import sys
-import asyncio
-
-# CRITICAL: Set Windows event loop policy BEFORE any other imports
-# Python 3.11+ on Windows defaults to ProactorEventLoop, which breaks Playwright
-if sys.platform == "win32":
-    asyncio.set_event_loop_policy(asyncio.WindowsSelectorEventLoopPolicy())
-    # Also force create a fresh SelectorEventLoop (in case ProactorEventLoop was already instantiated)
-    asyncio.set_event_loop(asyncio.SelectorEventLoop())
-
 import argparse
 import platform
 import io
@@ -59,7 +50,7 @@ def fetch_details(
     skip_existing: bool = True,
     translate: bool = True,
     process_data: bool = True,
-    apply_filters: bool = False,
+    apply_filters: Optional[bool] = None,
     check_history: bool = True,
 ):
     """
@@ -67,10 +58,10 @@ def fetch_details(
 
     Args:
         vehicle_ids: Список ID автомобилей для обработки (опционально)
-        skip_existing: Пропускать уже загруженные детали
+        skip_existing: Загружать только новые и изменившиеся
         translate: Переводить корейские термины
         process_data: Применять правила обработки данных
-        apply_filters: Применять фильтры данных
+        apply_filters: Применять фильтры данных (None = из FILTER_CONFIG)
         check_history: Проверять историю аварий
     """
     logger.info("=" * 60)
@@ -99,28 +90,22 @@ def main():
 Примеры использования:
 
   Полный цикл (сбор + получение деталей):
-    python main.py --mode full
+    python -m parser.main --mode full
 
-  Полный цикл с множественными моделями:
-    python main.py --mode full --multi-models
-    
-  Полный цикл с множественными брендами:
-    python main.py --mode full --multi-brands
-
-  Сбор ID для одной модели (из SEARCH_PARAMS):
-    python main.py --mode collect
+  Только сбор ID (бренды и модели задаются в PARAMS):
+    python -m parser.main --mode collect
 
   Только получение деталей:
-    python main.py --mode fetch
+    python -m parser.main --mode fetch
 
   Получение с переводом и обработкой:
-    python main.py --mode fetch --translate --process
+    python -m parser.main --mode fetch --translate --process
 
   Получение без перевода:
-    python main.py --mode fetch --no-translate
+    python -m parser.main --mode fetch --no-translate
 
   Получение с фильтрацией:
-    python main.py --mode fetch --filter
+    python -m parser.main --mode fetch --filter
         """,
     )
 
@@ -140,7 +125,7 @@ def main():
     parser.add_argument(
         "--redownload",
         action="store_true",
-        help="Перезагрузить существующие детали (только для fetch)",
+        help="Загрузить заново все автомобили, а не только новые и изменившиеся",
     )
 
     parser.add_argument(
@@ -198,7 +183,7 @@ def main():
                 skip_existing=not args.redownload,
                 translate=translate,
                 process_data=process_data,
-                apply_filters=args.filter,
+                apply_filters=args.filter or None,
                 check_history=check_history,
             )
 
@@ -210,7 +195,7 @@ def main():
                 skip_existing=not args.redownload,
                 translate=translate,
                 process_data=process_data,
-                apply_filters=args.filter,
+                apply_filters=args.filter or None,
                 check_history=check_history,
             )
 
@@ -220,8 +205,10 @@ def main():
 
     except KeyboardInterrupt:
         logger.info("\n⚠️ Остановлено пользователем")
+        sys.exit(130)
     except Exception as e:
         logger.error(f"❌ Критическая ошибка: {e}", exc_info=True)
+        sys.exit(1)
 
 
 if __name__ == "__main__":

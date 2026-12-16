@@ -7,6 +7,9 @@
 
 set -e  # Останавливаться при ошибках
 
+# python -m parser.scripts... работает только из корня проекта
+cd "$(dirname "$0")/../.."
+
 # Цвета для вывода
 RED='\033[0;31m'
 GREEN='\033[0;32m'
@@ -27,8 +30,8 @@ if ! command -v Xvfb &> /dev/null; then
 fi
 
 # Проверяем наличие Python скрипта
-if [ ! -f "fetch_cookies.py" ]; then
-    echo -e "${RED}❌ fetch_cookies.py не найден в текущей директории!${NC}"
+if [ ! -f "parser/scripts/fetch_cookies.py" ]; then
+    echo -e "${RED}❌ parser/scripts/fetch_cookies.py не найден!${NC}"
     exit 1
 fi
 
@@ -80,8 +83,8 @@ echo "=========================================="
 echo ""
 
 # Передаем все аргументы в Python скрипт
-python -m parser.scripts.fetch_cookies "$@"
-EXIT_CODE=$?
+EXIT_CODE=0
+python -m parser.scripts.fetch_cookies "$@" || EXIT_CODE=$?
 
 echo ""
 echo "=========================================="

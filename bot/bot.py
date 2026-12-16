@@ -1,5 +1,5 @@
 import asyncio
-from aiogram import Bot, Dispatcher
+from aiogram import Bot, Dispatcher, F
 from aiogram.enums import ParseMode
 from aiogram.client.default import DefaultBotProperties
 
@@ -16,6 +16,8 @@ async def main():
 
     bot = Bot(token=bot_settings.token.get_secret_value(), default=DefaultBotProperties(parse_mode=ParseMode.HTML))
     dp = Dispatcher()
+    # Бот личный: сообщения остальных пользователей игнорируются
+    dp.message.filter(F.from_user.id == bot_settings.root_id)
 
     dp.include_routers(
         common_router,

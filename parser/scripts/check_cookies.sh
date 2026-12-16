@@ -1,8 +1,10 @@
 #!/bin/bash
 # check_cookies.sh
 
+cd "$(dirname "$0")" || exit 1
+
 if [ -f "cookies/headers.json" ]; then
-    timestamp=$(jq -r '.timestamp' headers.json)
+    timestamp=$(jq -r '.timestamp' cookies/headers.json)
     timestamp=${timestamp%.*}
     current_time=$(date +%s)
     age=$((current_time - timestamp))

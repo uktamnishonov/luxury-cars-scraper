@@ -13,7 +13,7 @@
   - [Telegram Bot](#telegram-bot)
 - [Документация модулей](#-документация-модулей)
 - [Troubleshooting](#-troubleshooting)
-- [Разработка](#-разработка)
+- [Тесты](#-тесты)
 
 ---
 
@@ -46,8 +46,8 @@
 │   │   └── parser.py            # Парсинг по ссылке
 │   ├── config/
 │   │   └── settings.py          # Настройки бота
-│   └── states/
-│       └── parser.py            # FSM состояния
+│   └── utils/
+│       └── validator.py         # Проверка ссылок
 │
 ├── parser/                       # Парсер Encar.com
 │   ├── api/
@@ -61,12 +61,12 @@
 │   ├── translation/
 │   │   ├── cache.py             # Кеш переводов
 │   │   ├── translator.py        # Переводчик KO -> EN
-│   │   └── missing.json         # Непереведенные термины
+│   │   └── missing.json         # Непереведенные термины (создается автоматически)
 │   ├── scripts/
 │   │   ├── fetch_cookies.py     # Получение cookies (undetected)
 │   │   ├── run_fetch_cookies.sh # Wrapper для Xvfb
 │   │   └── cookies/
-│   │       └── headers.json     # Cookies и fingerprint
+│   │       └── headers.json     # Cookies (необязательно, не хранится в git)
 │   ├── config/
 │   │   └── config.py            # Конфигурация парсера
 │   └── main.py                  # Точка входа парсера
@@ -79,6 +79,7 @@
 │   └── logging.py               # Централизованный логгер
 │
 ├── data/                         # Данные (создается автоматически)
+│   ├── cars_store.jsonl                  # Все актуальные автомобили (не удаляйте)
 │   ├── car_ids_YYYYMMDD_HHMMSS.json      # Собранные ID (с timestamp)
 │   ├── duplicated_ids_YYYYMMDD_HHMMSS.json  # Дубликаты (с timestamp)
 │   └── details/
@@ -94,6 +95,24 @@
 ```
 
 ---
+
+## 📦 Установка
+
+Нужен Python 3.10 или новее.
+
+```bash
+python3 -m venv .venv
+source .venv/bin/activate      # Windows: .venv\Scripts\activate
+pip install -r requirements.txt
+python -m parser.main --mode full
+```
+
+Браузер и cookies для сбора не нужны.
+
+## ⚙️ Конфигурация
+
+- `parser/config/config.py`: бренды (`PARAMS`), минимальный год (`MIN_YEAR`) и цена (`MIN_PRICE`), задержки.
+- `.env`: только для бота, см. [Telegram Bot](#telegram-bot).
 
 ## 🚀 Использование
 
@@ -123,17 +142,37 @@ python -m parser.main --mode fetch
 # Без перевода
 python -m parser.main --mode fetch --no-translate
 
-# С фильтрацией (см. rules.py)
+# С фильтрацией (см. FILTER_CONFIG в rules.py)
 python -m parser.main --mode fetch --filter
 
-# Перезагрузить существующие детали
+# Загрузить заново все автомобили
 python -m parser.main --mode fetch --redownload
 
 # Добавить новые ID к существующим
 python -m parser.main --mode collect --append
 ```
 
+#### Какие автомобили собираются
+
+Только 2020 года и новее, с ценой от 100 000 000 ₩. Lamborghini, Ferrari и Porsche
+собираются все, без ограничений. Меняется в `parser/config/config.py`: `MIN_YEAR`,
+`MIN_PRICE` (в единицах по 10 000 ₩) и `NO_LIMIT_BRANDS`.
+
+#### Как работает обновление
+
+Список объявлений собирается полностью (около 200 запросов), а детали загружаются
+только для новых автомобилей и тех, у которых изменились цена, пробег или фото.
+Снятые с продажи удаляются. Все данные хранятся в `data/cars_store.jsonl`, а каждый
+запуск записывает полный актуальный список в новый `cars_data_*.jsonl`.
+
+Первый запуск загружает всё. Прерванный запуск продолжается с того же места.
+Страховая история уже загруженного автомобиля обновляется только вместе с ним,
+поэтому изредка запускайте `--redownload`.
+
 ### Telegram Bot
+
+Скопируйте `.env.example` в `.env` и заполните `BOT_TOKEN` и `BOT_ROOT_ID`.
+Бот отвечает только пользователю `BOT_ROOT_ID`.
 
 ```bash
 python -m bot.bot
@@ -142,7 +181,6 @@ python -m bot.bot
 Бот поддерживает команды:
 - `/start` - Начать работу
 - `/help` - Справка
-- `/cancel` - Отменить текущую операцию
 
 Отправьте ссылку на автомобиль:
 ```
@@ -235,10 +273,10 @@ CUSTOM_PROCESSING_RULES = {
 
 ```python
 FILTER_CONFIG = {
-    "enabled": True,
-    "min_year": 2020,           # Минимальный год
+    "enabled": False,           # True = всегда, False = только с --filter
+    "min_year": MIN_YEAR,       # Минимальный год (из config.py)
     "max_mileage": 100000,      # Максимальный пробег (км)
-    "min_price": 5000000,       # Минимальная цена (₩)
+    "min_price": MIN_PRICE,     # Минимальная цена (из config.py)
     "allowed_brands": ["Hyundai", "Kia"],  # Только эти бренды
     "allowed_fuels": ["Gasoline", "Diesel"],
 }
@@ -264,19 +302,43 @@ FILTER_CONFIG = {
     "fuel": "Gasoline",
     "transmission": "Automatic",
     "color": "White",
-    "price": 25000000,
+    "price": 2500,
     "region": "Gyeonggi",
     "images": ["https://...", "https://..."],
     "options": {
       "sunroof": true,
       "navigation": true
     },
+    "has_accident_history": true,
+    "accident_details": [
+      {
+        "accident_type": "Accidents Caused By Other Drivers",
+        "accident_count": 1,
+        "total_cost": "372,000"
+      }
+    ],
     "parsed_at": "2025-01-26 12:00:00"
   }
 }
 ```
 
+- `price` и `originPrice` указаны в единицах по 10 000 ₩ (2500 = 25 000 000 ₩).
+- `has_accident_history`: `null` означает, что история не опубликована, а не отсутствие аварий.
+
+## 🧪 Тесты
+
+```bash
+python -m unittest discover tests
+```
+
 ---
+
+## 🔧 Troubleshooting
+
+- **«ошибок подряд, вероятна блокировка»**: подождите и запустите `--mode fetch`, загрузка продолжится.
+- **«Неполный список для…»**: список бренда не загрузился. Прежние ID сохранены, повторите запуск.
+- **Бот не отвечает**: проверьте, что `BOT_ROOT_ID` в `.env` совпадает с вашим Telegram ID.
+- **Термины остались на корейском**: Google ограничил переводы. Добавьте их в `parser/translation/cache.py`.
 
 ## 🛡️ Безопасность
 

@@ -740,6 +740,7 @@ def fetch_cookies(headless: bool = False, fingerprint=None):
                 "fingerprint_check": fingerprint_check,
             }
 
+            OUTPUT_FILE.parent.mkdir(parents=True, exist_ok=True)
             with open(OUTPUT_FILE, "w", encoding="utf-8") as f:
                 json.dump(data_to_save, f, ensure_ascii=False, indent=2)
 
@@ -768,13 +769,13 @@ if __name__ == "__main__":
 Примеры использования:
 
   Базовый запуск (headless):
-    python fetch_cookies.py
+    python -m parser.scripts.fetch_cookies
 
   С GUI (для ручного решения капчи):
-    python fetch_cookies.py --no-headless
+    python -m parser.scripts.fetch_cookies --no-headless
 
   Через Xvfb (автоматически определяет):
-    ./run_fetch_cookies.sh
+    ./parser/scripts/run_fetch_cookies.sh
         """,
     )
 

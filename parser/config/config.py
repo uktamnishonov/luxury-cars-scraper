@@ -6,13 +6,24 @@
 API_BASE_URL = "https://api.encar.com"
 API_LIST_ENDPOINT = "/search/car/list/general"
 API_VEHICLE_DETAIL_ENDPOINT = "/v1/readside/vehicle/{id}"
+API_ACCIDENT_RECORD_ENDPOINT = "/v1/readside/record/vehicle/{id}/open"
 
 
 # Параметры поиска
 SEARCH_PARAMS = {
     "sell_type": "일반",
-    "start_count": 0,
-    "current_count": 1000,
+    # API молча возвращает пустой список при слишком большой странице (500+)
+    "current_count": 200,
+}
+
+# Собираем только автомобили не старше и не дешевле (None = без ограничения)
+MIN_YEAR = 2020
+MIN_PRICE = 10000  # В единицах по 10 000 ₩: 10000 = 100 000 000 ₩
+# Суперкары собираем все: {название в поиске: название в данных}
+NO_LIMIT_BRANDS = {
+    "람보르기니": "Lamborghini",
+    "페라리": "Ferrari",
+    "포르쉐": "Porsche",
 }
 
 PARAMS = {
@@ -28,22 +39,23 @@ PARAMS = {
 }
 
 
+# API не листает дальше этого смещения: повторяет последнюю страницу
+MAX_LIST_OFFSET = 10000
+
 # Настройки изображений
 IMAGE_BASE_URL = "https://ci.encar.com"
 IMAGE_PARAMS = "?impolicy=heightRate&rh=696&cw=1160&ch=696"
-
-# Настройки переводчика
-ENABLE_AUTO_TRANSLATE = True
 
 # Настройки HTTP запросов
 REQUEST_TIMEOUT = 30  # Таймаут в секундах
 RETRY_ATTEMPTS = 3  # Количество попыток при ошибке
 DELAY_BETWEEN_REQUESTS = 0.3  # Задержка между запросами (секунды)
 DELAY_RANDOMIZATION = 0.2  # Случайная добавка к задержке (0-0.2 сек)
-ACCIDENT_CHECK_DELAY = 0.3  # Дополнительная задержка для проверки аварий (секунды)
-MAX_REQUESTS_PER_MINUTE = 50  # Ограничение запросов в минуту (консервативное значение)
-BROWSER_RESTART_INTERVAL = (
-    100  # Перезапуск браузера примерно каждые N автомобилей (±10 случайно)
+MAX_CONSECUTIVE_FAILURES = 10  # Остановка после N ошибок подряд (вероятная блокировка)
+# Без браузерного User-Agent API отвечает 404; headers.json его переопределяет
+DEFAULT_USER_AGENT = (
+    "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
+    "(KHTML, like Gecko) Chrome/140.0.0.0 Safari/537.36"
 )
 
 # Параметры данных
@@ -61,9 +73,9 @@ FIELDS_TO_EXTRACT = {
     "grade": ["category", "gradeEnglishName"],
     "configuration": ["category", "gradeDetailEnglishName"],
     "year": ["category", "formYear"],
-    "domestic": ["category", "isDomestic"],
+    "domestic": ["category", "domestic"],
     # Pricing
-    "originPrice": ["price", "originalPrice"],
+    "originPrice": ["category", "originPrice"],
     "price": ["advertisement", "price"],
     # Condition
     "mileage": ["spec", "mileage"],
@@ -75,13 +87,13 @@ FIELDS_TO_EXTRACT = {
     "displacement": ["spec", "displacement"],
     # Seller Information
     "region": ["contact", "address"],
-    "seller_type": ["contact", "sellerCategoryCode"],
-    "seller_id": ["contact", "sellerId"],
-    "dealer_name": ["contact", "sellerName"],
-    "dealer_firm_name": ["contact", "sellerCompanyName"],
+    "seller_type": ["contact", "userType"],
+    "seller_id": ["contact", "userId"],
+    "dealer_name": ["partnership", "dealer", "name"],
+    "dealer_firm_name": ["partnership", "dealer", "firm", "name"],
     # Special Features
-    "encar_diagnosis": ["inspection", "encarDiagnosisYN"],
-    "has_ev_battery_info": ["spec", "hasEvBatteryInfo"],
+    "encar_diagnosis": ["advertisement", "diagnosisCar"],
+    "has_ev_battery_info": ["view", "hasEvBatteryInfo"],
     # Media
     "images": ["photos"],
     "url": ["vehicleId"],

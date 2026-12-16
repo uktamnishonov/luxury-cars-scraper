@@ -4,8 +4,8 @@
 """
 
 import json
+import threading
 from typing import Any, Dict, Optional
-from concurrent.futures import ThreadPoolExecutor, TimeoutError as FuturesTimeoutError
 
 from deep_translator import GoogleTranslator
 
@@ -17,6 +17,34 @@ logger = get_parser_logger(__name__)
 
 # Файл для хранения новых переводов, которые не нашлись в кеше
 MISSING_TRANSLATIONS_FILE = PARSER_TRANSLATION_DIR / 'missing.json'
+
+
+# Номера и имена перевод искажает ("103나4557", "이기다" -> "Win")
+NO_TRANSLATE_FIELDS = {"vin", "vehnumber", "seller_id", "dealer_name", "dealer_firm_name"}
+TRANSLATE_TIMEOUT = 5
+
+
+def _google_translate(text: str) -> str:
+    """Запрос в Google с таймаутом: у deep-translator своего нет"""
+    result = []
+
+    def run():
+        try:
+            result.append(GoogleTranslator(source="ko", target="en").translate(text))
+        except Exception as e:
+            result.append(e)
+
+    # daemon-поток, чтобы зависший запрос не держал парсер
+    thread = threading.Thread(target=run, daemon=True)
+    thread.start()
+    thread.join(TRANSLATE_TIMEOUT)
+    if not result:
+        raise TimeoutError(f"нет ответа за {TRANSLATE_TIMEOUT} с")
+    if isinstance(result[0], Exception):
+        raise result[0]
+    if not result[0]:
+        raise ValueError("пустой перевод")
+    return result[0]
 
 
 class Translator:
@@ -69,7 +97,7 @@ class Translator:
             logger.error(f"Ошибка сохранения missing_translations: {e}")
 
     def translate(self, text: str, field_name: Optional[str] = None) -> str:
-        if not text or not isinstance(text, str):
+        if not text or not isinstance(text, str) or field_name in NO_TRANSLATE_FIELDS:
             return text
 
         self.stats["total_requests"] += 1
@@ -98,19 +126,7 @@ class Translator:
 
         # Если перевод не найден, обращаемся к deep-translator
         try:
-            # Use ThreadPoolExecutor with timeout instead of signal-based SIGALRM
-            # This works reliably in WSL and multi-threaded environments
-            with ThreadPoolExecutor(max_workers=1) as executor:
-                future = executor.submit(
-                    GoogleTranslator(source="ko", target="en").translate, text
-                )
-                try:
-                    translated = future.result(timeout=5)  # 5-second timeout
-                except FuturesTimeoutError:
-                    logger.warning(f"⏱️ Translation API timeout for '{text}' - returning original")
-                    self.stats["cache_misses"] += 1
-                    return text
-                
+            translated = _google_translate(text)
             self.stats["cache_misses"] += 1
             logger.info(f"Переведено через API: '{text}' -> '{translated}'")
 

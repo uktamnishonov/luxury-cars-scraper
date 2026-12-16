@@ -40,18 +40,14 @@ Open [parser/filtering/car_filter.py](parser/filtering/car_filter.py) and modify
 BRAND_YEAR_FILTERS = {
     # Brand name: minimum year (inclusive)
     # Note: Brand names in data are translated to English
-    "BMW": 2018,
-    "Mercedes-Benz": 2018,  # Shows as "Mercedes-Benz" in data
-    "Porsche": 2018,
-    "Land Rover": 2018,  # Includes Range Rover models
-    "Cadillac": 2020,
+    # "Cadillac": 2022,
 }
 
 # Default minimum year for brands not specified above
-DEFAULT_MIN_YEAR = None  # Set to a year (e.g., 2018) or None to skip
+DEFAULT_MIN_YEAR = MIN_YEAR  # From parser/config/config.py
 
 # Additional filters (set to None to disable)
-MIN_PRICE = None  # Minimum price in 10,000 KRW
+# MIN_PRICE comes from parser/config/config.py, in 10,000 KRW
 MAX_PRICE = None  # Maximum price
 MAX_MILEAGE = None  # Maximum mileage in km
 MIN_MILEAGE = None  # Minimum mileage in km
@@ -59,15 +55,16 @@ MIN_MILEAGE = None  # Minimum mileage in km
 
 ### Current Filter Rules
 
-- **BMW, Mercedes-Benz, Porsche, Land Rover**: Year >= 2018
-- **Cadillac**: Year >= 2020
+- **Year** >= 2020 and **price** >= 100,000,000 KRW
+- **Lamborghini, Ferrari, Porsche**: no limits, unless `--min-year` or `--min-price` is given
+  (`MIN_YEAR`, `MIN_PRICE` and `NO_LIMIT_BRANDS` in `parser/config/config.py`, also used when collecting cars)
 
 ### To Modify Filters:
 
 1. **Change year requirements**: Edit the numbers in `BRAND_YEAR_FILTERS`
 2. **Add new brand**: Add a new line like `"Brand Name": 2020,`
 3. **Remove brand filter**: Delete the line or comment it out with `#`
-4. **Add price filter**: Set `MIN_PRICE = 3000` (for 30M KRW minimum)
+4. **Change the price or year for all brands**: Edit `MIN_PRICE` (3000 = 30M KRW) or `MIN_YEAR` in `parser/config/config.py`
 5. **Add mileage filter**: Set `MAX_MILEAGE = 100000` (for 100k km maximum)
 
 ## Output

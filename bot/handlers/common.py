@@ -1,10 +1,6 @@
-from aiogram import Router
+from aiogram import F, Router
 from aiogram.filters import Command
-from aiogram.fsm.context import FSMContext
-from aiogram.fsm.state import any_state, default_state
 from aiogram.types import Message
-
-from bot.states.parser import ParserState
 
 from logger.logging import get_bot_logger
 
@@ -13,10 +9,8 @@ common_router = Router()
 
 
 @common_router.message(Command("start"))
-async def start_command(message: Message, state: FSMContext):
+async def start_command(message: Message):
     logger.info(f"Пользователь {message.from_user.id} отправил боту команду /start")
-
-    await state.set_state(ParserState.waiting_for_link)
 
     await message.answer(
         "👋 Привет! Я бот для парсинга автомобилей с Encar.\n\n"
@@ -27,8 +21,8 @@ async def start_command(message: Message, state: FSMContext):
     )
 
 
-@common_router.message(Command("help"), any_state)
-async def help_command(message: Message, state: FSMContext):
+@common_router.message(Command("help"))
+async def help_command(message: Message):
     logger.info(f"Пользователь {message.from_user.id} отправил боту команду /help")
 
     await message.answer(
@@ -39,18 +33,14 @@ async def help_command(message: Message, state: FSMContext):
         "4️⃣ Отправит вам отформатированную информацию\n\n"
         "<b>Команды:</b>\n"
         "/start - Начать работу\n"
-        "/help - Помощь\n"
-        "/cancel - Отменить текущую операцию"
+        "/help - Помощь"
     )
 
-    await state.set_state(ParserState.waiting_for_link)
 
-
-@common_router.message(default_state)
+@common_router.message(~F.text)
 async def any_message(message: Message):
     logger.info(f"Пользователь {message.from_user.id} отправил боту неизвестные данные")
 
-    await message.delete()
     await message.answer(
         text="Отправьте мне ссылку на автомобиль, и я получу всю информацию о нём."
     )
