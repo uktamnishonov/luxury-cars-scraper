@@ -61,7 +61,9 @@ def pipeline_logs(now: datetime):
 
 
 def succeeded(log: Path) -> bool:
-    return "PIPELINE COMPLETED SUCCESSFULLY" in log.read_text("utf-8", errors="replace")
+    """Запуск, где Encar не ответил, тоже повторяем: на сайте остались его прежние данные"""
+    text = log.read_text("utf-8", errors="replace")
+    return "PIPELINE COMPLETED SUCCESSFULLY" in text and "Encar недоступен" not in text
 
 
 def encar_reachable() -> bool:
@@ -122,7 +124,7 @@ def check(now: datetime) -> str:
             stop_task()
         return alert(
             "Gave Up",
-            f"The daily run still fails after {MAX_RESTARTS} restarts today. The website keeps its current cars.",
+            f"The daily run still has a problem after {MAX_RESTARTS} restarts today. The website keeps the cars it has.",
         )
     if not encar_reachable():
         return alert(

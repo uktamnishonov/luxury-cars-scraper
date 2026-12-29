@@ -20,7 +20,7 @@ SOURCES = ("Encar", "Bobaedream")
 IGNORED = ("parsed_at", "modifyDateTime", "price", "id", "url")
 
 FAILURES = {
-    "Scraping": "The cars could not be collected. The usual reason is that the VPN is on, or Encar is refusing the server.",
+    "Scraping": "The cars could not be collected. The usual reason is that the VPN is on, or the server has no internet.",
     "Filtering": "The cars were collected, but sorting them failed.",
     "Import": "The cars were collected, but they could not be saved to the website.",
 }
@@ -28,11 +28,6 @@ FAILURES = {
 
 DATABASE = "Website database (Supabase)"
 FAILED_STEPS = {
-    "Scraping": [
-        ("❌", "Encar", "failed"),
-        ("➖", "Bobaedream", "not checked, it runs after Encar"),
-        ("➖", DATABASE, "not changed"),
-    ],
     "Import": [("✅", "Collecting cars", "done"), ("❌", DATABASE, "saving failed")],
 }
 
@@ -103,7 +98,7 @@ def find_error(log: str) -> str:
         if re.search(r"exit code|phase failed|file found|Email ", line):
             continue
         if line.startswith("ERROR ") or re.match(r"❌|[\w.]*(?:Error|Exception)\b", line):
-            text = re.sub(r"^(?:ERROR )?(?:❌ )?", "", line)
+            text = re.sub(r"^(?:ERROR )?(?:❌ )?(?:.*берем прежние данные: )?", "", line)
             # Итог "N ошибок подряд" не называет причину, она в предыдущей ошибке
             if "ошибок подряд" in text:
                 blocked = "Stopped after too many errors in a row. Last one: "
@@ -121,7 +116,7 @@ MEANINGS = (
     (r"\b5\d\d\b", "The site itself is having problems. It is usually temporary."),
     (r"time[d ]*out", "The site took too long to answer. It is usually temporary."),
     (r"connection|RemoteDisconnected|fetch failed", "The connection was lost. It is usually temporary."),
-    (r"пуста|неожиданн", "The site sent an unexpected page. It may be blocking us or have changed its design."),
+    (r"пуст|неожиданн", "The site sent an unexpected page. It may be blocking us or have changed its design."),
 )
 
 
@@ -165,9 +160,30 @@ def _lines(lines: list) -> str:
     ) + "</p>"
 
 
+def _site_log(log: str, source: str) -> str:
+    """Сайты собираются одновременно, их строки в логе перемешаны"""
+    lines = log.split("PHASE 2")[0].splitlines()
+    return "\n".join(line for line in lines if ("bobaedream" in line.lower()) == (source == "Bobaedream"))
+
+
+def _outage(log: str, source: str) -> str:
+    """Почему сайт не удалось собрать. Пусто, если удалось"""
+    return _inline_error(find_error(_site_log(log, source))) if f"{source} недоступен" in log else ""
+
+
+def _site_status(log: str, source: str) -> Tuple[bool, str, str]:
+    reason = _outage(log, source)
+    if reason:
+        retry = " The server tries Encar again by itself, up to 3 times a day." if source == "Encar" else ""
+        return False, source, f"failed, earlier cars kept. {reason}{retry}"
+    # Сайт ответил, но часть списков или автомобилей осталась с прежними данными
+    own = _site_log(log, source)
+    if re.search(r"Не обновлены: [1-9]|Неполный список|ERROR - Bobaedream \[", own):
+        return False, source, f"partly collected, earlier data kept for the rest. {_inline_error(find_error(own))}"
+    return True, source, "collected"
+
+
 def _statuses(log: str, total: int) -> Tuple[str, bool]:
-    outage = re.search(r"Bobaedream недоступен[^:\n]*: (.*)", log)
-    bobae_ok = outage is None
     saved = re.findall(r"Success: (\d+)", log)
     errors = re.findall(r"Errors: (\d+)", log)
     if saved and errors:
@@ -175,14 +191,11 @@ def _statuses(log: str, total: int) -> Tuple[str, bool]:
         supabase_ok = errors[-1] == "0"
     else:
         supabase, supabase_ok = f"{total:,} cars sent", True
-    # Encar сработал, но часть списков или автомобилей осталась с прежними данными
-    partial = re.search(r"Не обновлены: [1-9]|Неполный список", log)
-    reason = f". {_inline_error(find_error(log.split('Bobaedream: в списке')[0]))}" if partial else ""
-    lines = [
-        (not partial, "Encar", f"partly collected, earlier data kept for the rest{reason}" if partial else "collected"),
-        (bobae_ok, "Bobaedream", "collected" if bobae_ok else f"failed, earlier cars kept. {_inline_error(_clean(outage[1]))}"),
-        (supabase_ok, DATABASE, supabase),
-    ]
+    lines = [*(_site_status(log, source) for source in SOURCES), (supabase_ok, DATABASE, supabase)]
+    same = re.search(r"уже есть на Encar: (\d+)", log)
+    if same:
+        ok, name, text = lines[1]
+        lines[1] = (ok, name, f"{text}{'' if text.endswith('.') else '.'} {int(same[1]):,} of its cars are also on Encar, so they are shown once.")
     return _lines([("✅" if ok else "⚠️", name, text) for ok, name, text in lines]), all(ok for ok, _, _ in lines)
 
 
@@ -254,14 +267,23 @@ def build(subject: str, body: str, stats: Optional[dict], details_dir: Path, log
     # Сторож пишет из нового процесса с пустым логом, ошибка - в логе запуска
     logs = [p for p in sorted(log_file.parent.glob("pipeline_*.log")) if p.stat().st_size]
     source = log_file if log_file.exists() and log_file.stat().st_size else (logs[-1] if logs else None)
-    error = _error_block(find_error(source.read_text("utf-8", errors="replace"))) if source else ""
+    log = source.read_text("utf-8", errors="replace") if source else ""
+    error = _error_block(find_error(log))
     if subject.startswith("Pipeline Watchdog"):
         text = escape(body).replace("\n", "<br>")
         return f"⚠️ {kind}", _page(YELLOW, kind, f"<p>{text}</p>" + (error if kind == "Gave Up" else ""))
 
     text = FAILURES.get(kind, body)
+    steps = FAILED_STEPS.get(kind, [])
+    if kind == "Scraping":
+        reasons = {site: _outage(log, site) for site in SOURCES}
+        steps = [("❌", site, f"failed. {why}") if why else ("➖", site, "not finished") for site, why in reasons.items()]
+        steps.append(("➖", DATABASE, "not changed"))
+        if all(reasons.values()):
+            text = "Neither Encar nor Bobaedream could be collected. The usual reason is that the VPN is on, or the server has no internet."
+            error = ""  # Обе причины уже в строках выше
     content = (
-        f"<p>{escape(text)}</p>{_lines(FAILED_STEPS.get(kind, []))}{error}"
+        f"<p>{escape(text)}</p>{_lines(steps)}{error}"
         "<p><b>Your website:</b> it should still show the earlier cars.</p>"
         "<p><b>What happens next:</b> the server tries again by itself, up to 3 times a day. "
         "You will get another email if that does not help.</p>"

@@ -272,6 +272,7 @@ class VehicleDetailsFetcher:
         translate: bool = True,
         process_data: bool = True,
         apply_data_filters: Optional[bool] = None,
+        download: bool = True,
     ) -> Optional[Path]:
         """
         Загружает новые и изменившиеся автомобили, убирает снятые с продажи
@@ -283,6 +284,7 @@ class VehicleDetailsFetcher:
             translate: Переводить ли корейские термины на английский
             process_data: Применять ли правила обработки данных
             apply_data_filters: Применять ли фильтры. None = из конфига
+            download: False = только записать файл из ранее загруженных
         """
         # Запуск по явному списку ID всегда загружает их и не трогает остальные
         full_run = vehicle_ids is None
@@ -309,6 +311,8 @@ class VehicleDetailsFetcher:
         pending = keys
         if full_run and skip_existing:
             pending = {i: keys[i] for i in new + changed}
+        if not download:
+            pending = {}
 
         logger.info("=" * 60)
         logger.info(

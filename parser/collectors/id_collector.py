@@ -192,6 +192,7 @@ class CarIDCollector:
         logger.info(f"{'=' * 50}")
 
         incomplete = []
+        last_error = "списки пусты"
         for brand, brand_params in PARAMS.items():
             # Извлекаем параметры для бренда
             if isinstance(brand_params, dict):
@@ -209,9 +210,13 @@ class CarIDCollector:
                     )
                 except Exception as e:
                     logger.error(f"Ошибка при обработке {brand} {model}: {e}")
+                    last_error = e
                     complete = False
                 if not complete:
                     incomplete.append(f"{brand} {model}".strip())
+
+        if incomplete and not self.collected_ids:
+            raise RuntimeError(f"ни один список не получен: {last_error}")
 
         if incomplete:
             # Неполный сбор не должен затирать ранее собранные ID

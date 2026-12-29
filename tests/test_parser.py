@@ -132,8 +132,10 @@ class CollectorTest(TempDataTest):
 
     def test_failure_keeps_previous_ids(self):
         self.ids_file.write_text('{"ids": ["7"]}')
-        self.collect(lambda **_: {"Count": 0, "SearchResults": []})
-        self.collect(Mock(side_effect=EncarAPIError("blocked")))
+        with self.assertRaises(RuntimeError):
+            self.collect(lambda **_: {"Count": 0, "SearchResults": []})
+        with self.assertRaisesRegex(RuntimeError, "blocked"):
+            self.collect(Mock(side_effect=EncarAPIError("blocked")))
         self.assertEqual(json.loads(self.ids_file.read_text())["ids"], ["7"])
 
 
@@ -179,6 +181,12 @@ class FetcherTest(TempDataTest):
         self.assertEqual(self.run_fetch(listings, skip_existing=False)[0], ["1", "2"])
         self.assertEqual(self.run_fetch(listings, ids=["2"]), (["2"], ["2"]))
         self.assertEqual(self.run_fetch(listings), ([], ["1", "2"]))
+
+    def test_without_download_uses_saved_cars(self):
+        self.run_fetch({"1": [10], "2": [20]})
+        # 2 продана, 3 новая, но загрузить ее не удалось
+        self.assertEqual(self.run_fetch({"1": [9], "3": [30]}, download=False), ([], ["1"]))
+        self.assertEqual(self.run_fetch({"1": [9], "3": [30]})[0], ["3", "1"])
 
     def test_filter_does_not_cause_refetch(self):
         listings = {"1": [10], "2": [20]}

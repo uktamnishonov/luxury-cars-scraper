@@ -6,6 +6,7 @@ import sys
 import argparse
 import platform
 import io
+from concurrent.futures import ThreadPoolExecutor
 from typing import List, Optional
 
 # Windows UTF-8 encoding fix for emoji output (only wrap if not already done)
@@ -53,6 +54,7 @@ def fetch_details(
     process_data: bool = True,
     apply_filters: Optional[bool] = None,
     check_history: bool = True,
+    download: bool = True,
 ):
     """
     Получает детальную информацию об автомобилях
@@ -64,6 +66,7 @@ def fetch_details(
         process_data: Применять правила обработки данных
         apply_filters: Применять фильтры данных (None = из FILTER_CONFIG)
         check_history: Проверять историю аварий
+        download: False = только записать файл из ранее загруженных
     """
     logger.info("=" * 60)
     logger.info("📝 ЭТАП 2: Получение деталей автомобилей")
@@ -71,18 +74,43 @@ def fetch_details(
 
     fetcher = VehicleDetailsFetcher(check_history=check_history)
     try:
-        path = fetcher.fetch_details(
+        return fetcher.fetch_details(
             vehicle_ids=vehicle_ids,
             skip_existing=skip_existing,
             translate=translate,
             process_data=process_data,
             apply_data_filters=apply_filters,
+            download=download,
         )
     finally:
         fetcher.close()
 
-    if path and vehicle_ids is None:
-        bobaedream.append_cars(path)
+
+def scrape_all(collect: bool, append: bool = False, **options):
+    """
+    Собирает Encar и Bobaedream одновременно и независимо: при сбое одного сайта
+    берутся его прежние данные. Если недоступны оба, запуск считается неудачным.
+    """
+    with ThreadPoolExecutor(1) as pool:
+        bobae = pool.submit(bobaedream.collect)
+        encar_ok = True
+        try:
+            if collect:
+                collect_ids(append=append)
+            path = fetch_details(**options)
+        except Exception as e:
+            encar_ok = False
+            logger.error(f"❌ Encar недоступен, берем прежние данные: {e}")
+        store, bobae_ok = bobae.result()
+
+    if not encar_ok:
+        if not bobae_ok:
+            raise RuntimeError("Encar и Bobaedream недоступны")
+        path = fetch_details(**options, download=False)
+    # Без автомобилей Encar импорт удалил бы их все с сайта
+    if not path or not path.stat().st_size:
+        raise RuntimeError("нет данных Encar")
+    bobaedream.append_cars(path, store)
 
 
 def main():
@@ -181,27 +209,21 @@ def main():
         if args.mode == "collect":
             collect_ids(append=args.append)
 
-        elif args.mode == "fetch":
-            fetch_details(
-                vehicle_ids=args.ids,
+        else:
+            options = dict(
                 skip_existing=not args.redownload,
                 translate=translate,
                 process_data=process_data,
                 apply_filters=args.filter or None,
                 check_history=check_history,
             )
-
-        elif args.mode == "full":
-            # Полный цикл
-            collect_ids(append=args.append)
-            fetch_details(
-                vehicle_ids=args.ids,
-                skip_existing=not args.redownload,
-                translate=translate,
-                process_data=process_data,
-                apply_filters=args.filter or None,
-                check_history=check_history,
-            )
+            if args.ids:
+                # Явный список ID касается только Encar
+                if args.mode == "full":
+                    collect_ids(append=args.append)
+                fetch_details(vehicle_ids=args.ids, **options)
+            else:
+                scrape_all(args.mode == "full", args.append, **options)
 
         logger.info("=" * 60)
         logger.info("🎉 РАБОТА ЗАВЕРШЕНА УСПЕШНО!")

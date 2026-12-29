@@ -60,6 +60,10 @@ class BobaedreamTest(unittest.TestCase):
         self.fetched.append(params["no"])
         return self.detail.replace("12가3456", f"12가000{params['no']}")
 
+    def append(self):
+        store, self.ok = bobae.collect()
+        return bobae.append_cars(self.output, store)
+
     def written(self):
         return [json.loads(line) for line in self.output.read_text("utf-8").splitlines()]
 
@@ -69,7 +73,7 @@ class BobaedreamTest(unittest.TestCase):
         self.assertEqual(cars["5"]["year"], 1998)
 
     def test_details(self):
-        self.assertEqual(bobae.append_cars(self.output), 2)
+        self.assertEqual(self.append(), 2)
         details = self.written()[0]["details"]
         for key, value in {
             "id": "bobae-1", "brand": "Mercedes-Benz", "model": "S-Class", "year": 2020,
@@ -85,27 +89,37 @@ class BobaedreamTest(unittest.TestCase):
         self.assertFalse(details["options"]["bluetooth"])
 
     def test_next_run_fetches_only_changes_and_drops_sold(self):
-        bobae.append_cars(self.output)
+        self.append()
         self.fetched.clear()
         self.listed["1"] = ("벤츠 S580L 4매틱", "25/05", "<em>15,000</em>만원")
         del self.listed["5"]
         self.output.write_text("", "utf-8")
-        self.assertEqual(bobae.append_cars(self.output), 1)
+        self.assertEqual(self.append(), 1)
         self.assertEqual(self.fetched, ["1"])
 
     def test_car_already_on_encar_is_skipped(self):
         self.output.write_text('{"id": "9", "details": {"vehnumber": "12가0001"}}\n', "utf-8")
-        self.assertEqual(bobae.append_cars(self.output), 1)
+        with self.assertLogs(bobae.logger, "INFO") as logs:
+            self.assertEqual(self.append(), 1)
+        self.assertIn("уже есть на Encar: 1, повторы или без номера, года, пробега, региона: 0", logs.output[-1])
 
     def test_car_without_mileage_is_not_exported(self):
         self.detail = DETAIL.replace("5,622 km", "")
-        self.assertEqual(bobae.append_cars(self.output), 0)
+        self.assertEqual(self.append(), 0)
 
     def test_site_failure_keeps_saved_cars(self):
-        bobae.append_cars(self.output)
+        self.append()
         self.output.write_text("", "utf-8")
         self.listed = {}
-        self.assertEqual(bobae.append_cars(self.output), 2)
+        self.assertEqual(self.append(), 2)
+        self.assertFalse(self.ok)
+
+    def test_blocked_car_pages_are_reported(self):
+        self.listed = {str(i): LISTED["1"] for i in range(1, 15)}
+        self.detail = "<html>captcha"
+        self.append()
+        self.assertFalse(self.ok)
+        self.assertEqual(len(self.fetched), bobae.MAX_CONSECUTIVE_FAILURES)
 
     def test_colors(self):
         for text, color in {

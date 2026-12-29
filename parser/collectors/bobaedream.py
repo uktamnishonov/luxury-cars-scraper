@@ -10,7 +10,7 @@ import re
 import time
 from datetime import datetime
 from pathlib import Path
-from typing import Dict, Optional
+from typing import Dict, Optional, Tuple
 
 import requests
 from requests.adapters import HTTPAdapter
@@ -365,7 +365,6 @@ class BobaedreamCollector:
                 failures += 1
                 logger.error(f"Bobaedream [{idx}/{len(pending)}] {car_id}: {e}")
                 if failures >= MAX_CONSECUTIVE_FAILURES:
-                    logger.error("Bobaedream: слишком много ошибок подряд, остальное в следующий раз")
                     break
                 continue
             if details is None:
@@ -375,31 +374,43 @@ class BobaedreamCollector:
             logger.info(f"Bobaedream [{idx}/{len(pending)}] {car_id}: сохранен")
 
         VehicleDetailsFetcher._write_jsonl(BOBAE_STORE_FILE, store.values())
+        if failures >= MAX_CONSECUTIVE_FAILURES:
+            raise RuntimeError(f"{failures} ошибок подряд, остальное в следующий раз")
         return store
 
 
-def append_cars(path: Path) -> int:
-    """Дописывает автомобили Bobaedream, которых нет на Encar. Сбой не прерывает запуск"""
+def collect() -> Tuple[Dict[str, dict], bool]:
+    """Возвращает автомобили и False, если сайт недоступен и это прежние данные"""
     collector = BobaedreamCollector()
     try:
-        store = collector.update()
+        return collector.update(), True
     except Exception as e:
         logger.error(f"❌ Bobaedream недоступен, берем прежние данные: {e}")
-        store = VehicleDetailsFetcher._load_store(BOBAE_STORE_FILE)
+        return VehicleDetailsFetcher._load_store(BOBAE_STORE_FILE), False
     finally:
         collector.session.close()
 
+
+def append_cars(path: Path, store: Dict[str, dict]) -> int:
+    """Дописывает автомобили Bobaedream, которых нет на Encar"""
     with open(path, encoding="utf-8") as f:
-        plates = {json.loads(line)["details"].get("vehnumber") for line in f}
-    added = 0
+        encar = {json.loads(line)["details"].get("vehnumber") for line in f}
+    added, on_encar, own = 0, 0, set()
     with open(path, "a", encoding="utf-8") as f:
         for record in store.values():
             details = record["details"]
             # Импорт на сайт связывает фото по номеру и без этих полей отклоняет всю партию
-            if any(details[key] is None for key in REQUIRED) or details["vehnumber"] in plates:
+            if any(details[key] is None for key in REQUIRED) or details["vehnumber"] in own:
                 continue
-            plates.add(details["vehnumber"])
+            if details["vehnumber"] in encar:
+                on_encar += 1
+                continue
+            own.add(details["vehnumber"])
             f.write(json.dumps({"id": details["id"], "details": details}, ensure_ascii=False) + "\n")
             added += 1
-    logger.info(f"✅ Bobaedream: добавлено {added} из {len(store)}, остальные уже есть на Encar или без номера, года, пробега, региона")
+    # Число "уже есть на Encar" читает email_report.py
+    logger.info(
+        f"✅ Bobaedream: добавлено {added} из {len(store)}, уже есть на Encar: {on_encar}, "
+        f"повторы или без номера, года, пробега, региона: {len(store) - added - on_encar}"
+    )
     return added

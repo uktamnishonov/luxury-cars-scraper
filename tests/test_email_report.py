@@ -7,6 +7,9 @@ from pathlib import Path
 
 import email_report
 
+ENCAR_DOWN = "2026-12-30 08:00:02,1 - INFO -    2026-12-30 08:00:02 - parser.parser.main - ERROR - ❌ Encar недоступен, берем прежние данные: Доступ запрещен (403)\n"
+BOBAE_DOWN = "2026-12-30 08:00:03,1 - INFO -    2026-12-30 08:00:03 - parser.parser.collectors.bobaedream - ERROR - ❌ Bobaedream недоступен, берем прежние данные: 503 Server Error\n"
+
 
 class EmailReportTest(unittest.TestCase):
     def setUp(self):
@@ -71,6 +74,32 @@ class EmailReportTest(unittest.TestCase):
         self.assertIn("(503 Server Error)", html)
         self.assertIn("background:#facc15;border-radius:12px 12px 0 0;color:#18181b", html)
 
+    def test_only_encar_failed_is_yellow(self):
+        self.log.write_text(ENCAR_DOWN + "PHASE 2\n❌ import: other", "utf-8")
+        subject, html = self.run_with((1, "a", 1), ("bobae-1", "b", 2))
+        self.assertEqual(subject, "⚠️ 2 cars on the website")
+        self.assertIn("⚠️ <b>Encar:</b> failed, earlier cars kept. The site refused our request.", html)
+        self.assertIn("(Доступ запрещен (403))", html)
+        self.assertIn("✅ <b>Bobaedream:</b> collected", html)
+
+    def test_both_failed_is_red_with_both_reasons(self):
+        self.log.write_text(ENCAR_DOWN + BOBAE_DOWN + "x - ERROR - ❌ Критическая ошибка: Encar и Bobaedream недоступны\n", "utf-8")
+        subject, html = email_report.build("Pipeline Failed - Scraping", "x", {}, self.dir, self.log)
+        self.assertEqual(subject, "❌ Daily run failed: scraping")
+        self.assertIn(email_report.RED, html)
+        self.assertIn("❌ <b>Encar:</b> failed. The site refused our request.", html)
+        self.assertIn("❌ <b>Bobaedream:</b> failed. The site itself is having problems.", html)
+
+    def test_cars_on_both_sites(self):
+        self.log.write_text("Bobaedream: добавлено 95 из 204, уже есть на Encar: 107, повторы: 2", "utf-8")
+        self.assertIn("✅ <b>Bobaedream:</b> collected. 107 of its cars are also on Encar, so they are shown once.", self.run_with((1, "a", 1))[1])
+
+    def test_partial_bobaedream_run(self):
+        self.log.write_text("2026-12-30 08:00:03 - parser.bobaedream - ERROR - Bobaedream [2/9] 2267168: Read timed out\n", "utf-8")
+        html = self.run_with((1, "a", 1))[1]
+        self.assertIn("✅ <b>Encar:</b> collected", html)
+        self.assertIn("⚠️ <b>Bobaedream:</b> partly collected, earlier data kept for the rest. The site took too long", html)
+
     def test_too_many_errors_names_the_cause(self):
         self.assertEqual(
             email_report.find_error(
@@ -122,7 +151,7 @@ class EmailReportTest(unittest.TestCase):
         subject, html = email_report.build("Pipeline Failed - Scraping", "x", {}, self.dir, self.log)
         self.assertEqual(subject, "❌ Daily run failed: scraping")
         self.assertIn("VPN", html)
-        self.assertIn("❌ <b>Encar:</b> failed<br>➖ <b>Bobaedream:</b> not checked", html)
+        self.assertIn("➖ <b>Encar:</b> not finished<br>➖ <b>Bobaedream:</b> not finished", html)
         subject, html = email_report.build("Pipeline Watchdog - Gave Up", "a <b>", None, self.dir, self.log)
         self.assertEqual(subject, "⚠️ Gave Up")
         self.assertIn("a &lt;b&gt;", html)

@@ -56,6 +56,12 @@ class WatchdogTest(unittest.TestCase):
         self.assertEqual(self.calls, ["start"] * 3 + ["Pipeline Watchdog - Gave Up"])
         self.assertIn("1/3", watchdog.check(NOW + timedelta(days=1)))
 
+    def test_retries_when_only_encar_failed(self):
+        self.log("pipeline_20261230_080001.log", "❌ Encar недоступен\nPIPELINE COMPLETED SUCCESSFULLY")
+        self.assertIn("restarted", watchdog.check(NOW))
+        self.log("pipeline_20261230_083001.log", "❌ Bobaedream недоступен\nPIPELINE COMPLETED SUCCESSFULLY")
+        self.assertEqual(watchdog.check(NOW), "ok")
+
     def test_hung_run_is_stopped_first(self):
         self.status = ("Running", NOW - timedelta(hours=20))
         self.log("pipeline_20261229_130000.log", modified=NOW - timedelta(hours=1))

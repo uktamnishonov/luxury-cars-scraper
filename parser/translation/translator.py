@@ -22,6 +22,8 @@ MISSING_TRANSLATIONS_FILE = PARSER_TRANSLATION_DIR / 'missing.json'
 # Номера и имена перевод искажает ("103나4557", "이기다" -> "Win")
 NO_TRANSLATE_FIELDS = {"vin", "vehnumber", "seller_id", "dealer_name", "dealer_firm_name"}
 TRANSLATE_TIMEOUT = 5
+# Encar и Bobaedream переводят одновременно и пишут в один файл
+_missing_lock = threading.Lock()
 
 
 def _google_translate(text: str) -> str:
@@ -70,7 +72,7 @@ class Translator:
         """Загружает список непереведенных терминов"""
         if MISSING_TRANSLATIONS_FILE.exists():
             try:
-                with open(MISSING_TRANSLATIONS_FILE, "r", encoding="utf-8") as f:
+                with _missing_lock, open(MISSING_TRANSLATIONS_FILE, "r", encoding="utf-8") as f:
                     data = json.load(f)
                     # Конвертируем списки обратно в sets
                     self.missing_translations = {k: set(v) for k, v in data.items()}
@@ -87,7 +89,7 @@ class Translator:
             # Конвертируем sets в списки для JSON
             data = {k: sorted(list(v)) for k, v in self.missing_translations.items()}
 
-            with open(MISSING_TRANSLATIONS_FILE, "w", encoding="utf-8") as f:
+            with _missing_lock, open(MISSING_TRANSLATIONS_FILE, "w", encoding="utf-8") as f:
                 json.dump(data, f, ensure_ascii=False, indent=2)
 
             logger.debug(
