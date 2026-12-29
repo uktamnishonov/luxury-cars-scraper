@@ -68,6 +68,7 @@ class EmailReportTest(unittest.TestCase):
         subject, html = self.run_with((1, "a", 1))
         self.assertEqual(subject, "⚠️ 1 cars on the website")
         self.assertIn("earlier cars kept. Error: 503 Server Error", html)
+        self.assertIn("background:#facc15;border-radius:12px 12px 0 0;color:#18181b", html)
 
     def test_too_many_errors_names_the_cause(self):
         self.assertEqual(

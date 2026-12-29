@@ -13,7 +13,7 @@ from typing import Optional, Tuple
 
 SITE_URL = "https://rich-holding.com"
 STATE_NAME = "last_report.json"  # Автомобили прошлого успешного запуска
-GREEN, RED, AMBER = "#15803d", "#b91c1c", "#b45309"
+GREEN, RED, YELLOW = "#15803d", "#b91c1c", "#facc15"
 
 SOURCES = ("Encar", "Bobaedream")
 # Меняются без изменений в самом автомобиле
@@ -169,7 +169,7 @@ def _page(color: str, title: str, content: str) -> str:
         '<html><head><meta name="viewport" content="width=device-width"></head><body style="margin:0;padding:16px;background:#e4e4e7;font-family:Arial,sans-serif;">'
         '<table role="presentation" align="center" width="100%" cellpadding="0" cellspacing="0" '
         'style="max-width:520px;background:#ffffff;border-radius:12px;">'
-        f'<tr><td style="padding:20px 24px;background:{color};border-radius:12px 12px 0 0;color:#ffffff;">'
+        f'<tr><td style="padding:20px 24px;background:{color};border-radius:12px 12px 0 0;color:{"#18181b" if color == YELLOW else "#ffffff"};">'
         '<div style="font-size:13px;">Rich Holding daily cars</div>'
         f'<div style="font-size:20px;font-weight:bold;">{escape(title)}</div></td></tr>'
         f'<tr><td style="padding:20px 24px;font-size:15px;line-height:1.5;color:#27272a;">{content}</td></tr>'
@@ -207,7 +207,7 @@ def _success(cars: dict, changes: Optional[dict], stats: dict, log: str, now: da
         f'<p style="font-size:13px;color:#52525b;">Took {minutes} min. Next run: {_next_run(now)} Korean time.</p>'
         f'<p><a href="{SITE_URL}/collections" style="color:#1d4ed8;">Open the website</a></p>'
     )
-    return subject, _page(GREEN if all_ok else AMBER, f"{len(cars):,} cars are on the website", "".join(parts))
+    return subject, _page(GREEN if all_ok else YELLOW, f"{len(cars):,} cars are on the website", "".join(parts))
 
 
 def _next_run(now: datetime) -> str:
@@ -235,7 +235,7 @@ def build(subject: str, body: str, stats: Optional[dict], details_dir: Path, log
     error = _error_block(find_error(source.read_text("utf-8", errors="replace"))) if source else ""
     if subject.startswith("Pipeline Watchdog"):
         text = escape(body).replace("\n", "<br>")
-        return f"⚠️ {kind}", _page(AMBER, kind, f"<p>{text}</p>" + (error if kind == "Gave Up" else ""))
+        return f"⚠️ {kind}", _page(YELLOW, kind, f"<p>{text}</p>" + (error if kind == "Gave Up" else ""))
 
     text = FAILURES.get(kind, body)
     content = (
