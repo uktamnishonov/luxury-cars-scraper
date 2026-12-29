@@ -65,7 +65,9 @@ class EmailReportTest(unittest.TestCase):
 
     def test_mentions_bobaedream_outage(self):
         self.log.write_text("❌ Bobaedream недоступен, берем прежние данные: 503 Server Error", "utf-8")
-        self.assertIn("earlier cars kept. Error: 503 Server Error", self.run_with((1, "a", 1))[1])
+        subject, html = self.run_with((1, "a", 1))
+        self.assertEqual(subject, "⚠️ 1 cars on the website")
+        self.assertIn("earlier cars kept. Error: 503 Server Error", html)
 
     def test_too_many_errors_names_the_cause(self):
         self.assertEqual(
@@ -105,6 +107,7 @@ class EmailReportTest(unittest.TestCase):
         subject, html = email_report.build("Pipeline Failed - Scraping", "x", {}, self.dir, self.log)
         self.assertEqual(subject, "❌ Daily run failed: scraping")
         self.assertIn("VPN", html)
+        self.assertIn("❌ <b>Encar:</b> failed<br>➖ <b>Bobaedream:</b> not checked", html)
         subject, html = email_report.build("Pipeline Watchdog - Gave Up", "a <b>", None, self.dir, self.log)
         self.assertEqual(subject, "⚠️ Gave Up")
         self.assertIn("a &lt;b&gt;", html)

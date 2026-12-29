@@ -26,6 +26,17 @@ FAILURES = {
 }
 
 
+DATABASE = "Website database (Supabase)"
+FAILED_STEPS = {
+    "Scraping": [
+        ("❌", "Encar", "failed"),
+        ("➖", "Bobaedream", "not checked, it runs after Encar"),
+        ("➖", DATABASE, "not changed"),
+    ],
+    "Import": [("✅", "Collecting cars", "done"), ("❌", DATABASE, "saving failed")],
+}
+
+
 def load_cars(path: Path) -> dict:
     cars = {}
     with open(path, encoding="utf-8") as f:
@@ -126,7 +137,13 @@ def _table(rows: dict) -> str:
     return f'<table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="font-size:15px;">{body}</table>'
 
 
-def _statuses(log: str, total: int) -> str:
+def _lines(lines: list) -> str:
+    return '<p style="margin:16px 0 0;">' + "<br>".join(
+        f"{icon} <b>{name}:</b> {text}" for icon, name, text in lines
+    ) + "</p>"
+
+
+def _statuses(log: str, total: int) -> Tuple[str, bool]:
     outage = re.search(r"Bobaedream недоступен[^:\n]*: (.*)", log)
     bobae_ok = outage is None
     saved = re.findall(r"Success: (\d+)", log)
@@ -142,16 +159,14 @@ def _statuses(log: str, total: int) -> str:
     lines = [
         (not partial, "Encar", f"partly collected, earlier data kept for the rest{reason}" if partial else "collected"),
         (bobae_ok, "Bobaedream", "collected" if bobae_ok else f"failed, earlier cars kept. Error: {escape(_clean(outage[1]))}"),
-        (supabase_ok, "Website database (Supabase)", supabase),
+        (supabase_ok, DATABASE, supabase),
     ]
-    return '<p style="margin:16px 0 0;">' + "<br>".join(
-        f"{'✅' if ok else '⚠️'} <b>{name}:</b> {text}" for ok, name, text in lines
-    ) + "</p>"
+    return _lines([("✅" if ok else "⚠️", name, text) for ok, name, text in lines]), all(ok for ok, _, _ in lines)
 
 
 def _page(color: str, title: str, content: str) -> str:
     return (
-        '<html><body style="margin:0;padding:16px;background:#e4e4e7;font-family:Arial,sans-serif;">'
+        '<html><head><meta name="viewport" content="width=device-width"></head><body style="margin:0;padding:16px;background:#e4e4e7;font-family:Arial,sans-serif;">'
         '<table role="presentation" align="center" width="100%" cellpadding="0" cellspacing="0" '
         'style="max-width:520px;background:#ffffff;border-radius:12px;">'
         f'<tr><td style="padding:20px 24px;background:{color};border-radius:12px 12px 0 0;color:#ffffff;">'
@@ -163,7 +178,8 @@ def _page(color: str, title: str, content: str) -> str:
 
 
 def _success(cars: dict, changes: Optional[dict], stats: dict, log: str, now: datetime) -> Tuple[str, str]:
-    subject = f"✅ {len(cars):,} cars on the website"
+    statuses, all_ok = _statuses(log, len(cars))
+    subject = f"{'✅' if all_ok else '⚠️'} {len(cars):,} cars on the website"
     sources = [car["source"] for car in cars.values()]
     rows = {"On the website": {source: sources.count(source) for source in SOURCES}}
     drops = {}
@@ -172,7 +188,7 @@ def _success(cars: dict, changes: Optional[dict], stats: dict, log: str, now: da
         rows.update(changes)
         new, removed = (sum(changes[k].values()) for k in ("New", "Sold or removed"))
         subject += f": {new:,} new, {removed:,} removed"
-    parts = [_table(rows), _statuses(log, len(cars))]
+    parts = [_table(rows), statuses]
     for source, cheaper in drops.items():
         if not cheaper:
             continue
@@ -191,7 +207,7 @@ def _success(cars: dict, changes: Optional[dict], stats: dict, log: str, now: da
         f'<p style="font-size:13px;color:#52525b;">Took {minutes} min. Next run: {_next_run(now)} Korean time.</p>'
         f'<p><a href="{SITE_URL}/collections" style="color:#1d4ed8;">Open the website</a></p>'
     )
-    return subject, _page(GREEN, f"{len(cars):,} cars are on the website", "".join(parts))
+    return subject, _page(GREEN if all_ok else AMBER, f"{len(cars):,} cars are on the website", "".join(parts))
 
 
 def _next_run(now: datetime) -> str:
@@ -223,7 +239,7 @@ def build(subject: str, body: str, stats: Optional[dict], details_dir: Path, log
 
     text = FAILURES.get(kind, body)
     content = (
-        f"<p>{escape(text)}</p>{error}"
+        f"<p>{escape(text)}</p>{_lines(FAILED_STEPS.get(kind, []))}{error}"
         "<p><b>Your website:</b> it should still show the earlier cars.</p>"
         "<p><b>What happens next:</b> the server tries again by itself, up to 3 times a day. "
         "You will get another email if that does not help.</p>"
