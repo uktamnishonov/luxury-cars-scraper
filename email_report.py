@@ -13,6 +13,8 @@ from typing import Optional, Tuple
 
 SITE_URL = "https://rich-holding.com"
 STATE_NAME = "last_report.json"  # Автомобили прошлого успешного запуска
+HELD_NAME = "held_email.json"  # Письмо о сбое: сторож отправит его, если повторы не помогут
+NEXT = "<!--next-->"
 GREEN, RED, YELLOW = "#15803d", "#b91c1c", "#facc15"
 
 SOURCES = ("Encar", "Bobaedream")
@@ -126,6 +128,8 @@ def explain(error: str) -> str:
 
 
 def _inline_error(error: str) -> str:
+    if not error:
+        return "The log does not say why."
     return f"{explain(error)} <span style=\"color:#52525b;font-size:13px;\">({escape(error)})</span>".strip()
 
 
@@ -174,8 +178,7 @@ def _outage(log: str, source: str) -> str:
 def _site_status(log: str, source: str) -> Tuple[bool, str, str]:
     reason = _outage(log, source)
     if reason:
-        retry = " The server tries Encar again by itself, up to 3 times a day." if source == "Encar" else ""
-        return False, source, f"failed, earlier cars kept. {reason}{retry}"
+        return False, source, f"failed, earlier cars kept. {reason}"
     # Сайт ответил, но часть списков или автомобилей осталась с прежними данными
     own = _site_log(log, source)
     if re.search(r"Не обновлены: [1-9]|Неполный список|ERROR - Bobaedream \[", own):
@@ -239,7 +242,7 @@ def _success(cars: dict, changes: Optional[dict], stats: dict, log: str, now: da
 
     minutes = round((now - datetime.fromisoformat(stats["start_time"])).total_seconds() / 60)
     parts.append(
-        f'<p style="font-size:13px;color:#52525b;">Took {minutes} min. Next run: {_next_run(now)} Korean time.</p>'
+        NEXT + f'<p style="font-size:13px;color:#52525b;">Took {minutes} min. Next run: {_next_run(now)} Korean time.</p>'
         f'<p><a href="{SITE_URL}/collections" style="color:#1d4ed8;">Open the website</a></p>'
     )
     return subject, _page(GREEN if all_ok else YELLOW, f"{len(cars):,} cars are on the website", "".join(parts))
@@ -252,14 +255,31 @@ def _next_run(now: datetime) -> str:
     return f"{run:%d %b}, 08:00"
 
 
-def build(subject: str, body: str, stats: Optional[dict], details_dir: Path, log_file: Path) -> Tuple[str, str]:
-    """Возвращает тему и HTML письма"""
+def needs_retry(log: str) -> bool:
+    """Запуск не удался или один из сайтов не ответил. По этому же правилу сторож перезапускает задачу"""
+    return "PIPELINE COMPLETED SUCCESSFULLY" not in log or any(f"{site} недоступен" in log for site in SOURCES)
+
+
+def build(
+    subject: str, body: str, stats: Optional[dict], details_dir: Path, log_file: Path
+) -> Optional[Tuple[str, str]]:
+    """Возвращает тему и HTML письма. None = письмо отложено, сначала сторож повторит запуск"""
     now = datetime.now()
+    state = log_file.parent / STATE_NAME
+    held = log_file.parent / HELD_NAME
+
+    def hold(email: Tuple[str, str], cars: Optional[dict] = None) -> None:
+        data = {"date": f"{now:%Y-%m-%d}", "email": email, "cars": cars}
+        held.write_text(json.dumps(data, ensure_ascii=False), "utf-8")
+
     if subject == "Pipeline Completed Successfully":
         cars = load_cars(max(details_dir.glob("filtered_cars_*.jsonl"), key=lambda p: p.stat().st_mtime))
-        state = log_file.parent / STATE_NAME
         before = json.loads(state.read_text("utf-8")) if state.exists() else None
-        result = _success(cars, before and compare(cars, before), stats, log_file.read_text("utf-8", errors="replace"), now)
+        log = log_file.read_text("utf-8", errors="replace")
+        result = _success(cars, before and compare(cars, before), stats, log, now)
+        if needs_retry(log):
+            return hold(result, cars)
+        held.unlink(missing_ok=True)
         state.write_text(json.dumps(cars, ensure_ascii=False), "utf-8")
         return result
 
@@ -271,6 +291,13 @@ def build(subject: str, body: str, stats: Optional[dict], details_dir: Path, log
     error = _error_block(find_error(log))
     if subject.startswith("Pipeline Watchdog"):
         text = escape(body).replace("\n", "<br>")
+        saved = json.loads(held.read_text("utf-8")) if held.exists() else None
+        if kind in ("Gave Up", "Encar Unreachable") and saved and saved["date"] == f"{now:%Y-%m-%d}":
+            # Следующее письмо считает изменения от этого
+            if saved["cars"]:
+                state.write_text(json.dumps(saved["cars"], ensure_ascii=False), "utf-8")
+            title, html = saved["email"]
+            return title, html.replace(NEXT, f"<p><b>What happens next:</b> {text}</p>")
         return f"⚠️ {kind}", _page(YELLOW, kind, f"<p>{text}</p>" + (error if kind == "Gave Up" else ""))
 
     text = FAILURES.get(kind, body)
@@ -285,9 +312,8 @@ def build(subject: str, body: str, stats: Optional[dict], details_dir: Path, log
     content = (
         f"<p>{escape(text)}</p>{_lines(steps)}{error}"
         "<p><b>Your website:</b> it should still show the earlier cars.</p>"
-        "<p><b>What happens next:</b> the server tries again by itself, up to 3 times a day. "
-        "You will get another email if that does not help.</p>"
+        f"{NEXT}"
         "<p><b>What you can check:</b> the server is online and its VPN is off.</p>"
         f'<p style="font-size:12px;color:#52525b;">Full log on the server: {escape(log_file.name)}</p>'
     )
-    return f"❌ Daily run failed: {kind.lower()}", _page(RED, "Today's run did not finish", content)
+    return hold((f"❌ Daily run failed: {kind.lower()}", _page(RED, "Today's run did not finish", content)))

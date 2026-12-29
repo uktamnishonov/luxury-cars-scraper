@@ -27,7 +27,16 @@ class EmailReportTest(unittest.TestCase):
                     "id": car_id, "vehnumber": plate, "price": price, "brand": "BMW",
                     "model": "<X5>", "color": color, "year": 2024, "url": "https://x/1",
                 }}) + "\n")
-        return email_report.build("Pipeline Completed Successfully", "", self.stats, self.dir, self.log)
+        if "COMPLETED" not in self.log.read_text("utf-8"):
+            with open(self.log, "a", encoding="utf-8") as f:
+                f.write("\nPIPELINE COMPLETED SUCCESSFULLY\n")
+        return self.final("Pipeline Completed Successfully")
+
+    def final(self, subject):
+        """Письмо о сбое откладывается, его отправляет сторож после повторов"""
+        email = email_report.build(subject, "x", self.stats, self.dir, self.log)
+        self.held = email is None
+        return email or email_report.build("Pipeline Watchdog - Gave Up", "tried 4 times", None, self.dir, self.log)
 
     def test_success_shows_changes_since_last_run(self):
         subject, _ = self.run_with((1, "a", 16700), (2, "b", 20000), (3, "c", 10000))
@@ -82,9 +91,33 @@ class EmailReportTest(unittest.TestCase):
         self.assertIn("(Доступ запрещен (403))", html)
         self.assertIn("✅ <b>Bobaedream:</b> collected", html)
 
+    def test_one_email_after_all_retries(self):
+        self.run_with((1, "a", 1))
+        self.assertFalse(self.held)
+        good = self.log.read_text("utf-8")
+        self.log.write_text(ENCAR_DOWN + good, "utf-8")
+        subject, html = self.run_with((1, "a", 1), ("bobae-1", "b", 2))
+        self.assertTrue(self.held)
+        self.assertEqual(subject, "⚠️ 2 cars on the website: 1 new, 0 removed")
+        self.assertIn("<b>What happens next:</b> tried 4 times", html)
+        # После отправки изменения считаются от нее, а удачный запуск отменяет отложенное письмо
+        self.log.write_text(good, "utf-8")
+        self.assertIn("0 new", self.run_with((1, "a", 1), ("bobae-1", "b", 2))[0])
+        self.assertFalse(self.held)
+        self.assertFalse((self.dir / email_report.HELD_NAME).exists())
+
+    def test_outage_without_a_readable_error(self):
+        self.log.write_text("Encar недоступен", "utf-8")
+        self.assertIn("earlier cars kept. The log does not say why.", self.run_with((1, "a", 1))[1])
+
+    def test_old_held_email_is_not_sent(self):
+        held = {"date": "2020-01-01", "email": ["old", "old"], "cars": None}
+        (self.dir / email_report.HELD_NAME).write_text(json.dumps(held), "utf-8")
+        self.assertEqual(email_report.build("Pipeline Watchdog - Gave Up", "x", None, self.dir, self.log)[0], "⚠️ Gave Up")
+
     def test_both_failed_is_red_with_both_reasons(self):
         self.log.write_text(ENCAR_DOWN + BOBAE_DOWN + "x - ERROR - ❌ Критическая ошибка: Encar и Bobaedream недоступны\n", "utf-8")
-        subject, html = email_report.build("Pipeline Failed - Scraping", "x", {}, self.dir, self.log)
+        subject, html = self.final("Pipeline Failed - Scraping")
         self.assertEqual(subject, "❌ Daily run failed: scraping")
         self.assertIn(email_report.RED, html)
         self.assertIn("❌ <b>Encar:</b> failed. The site refused our request.", html)
@@ -137,10 +170,11 @@ class EmailReportTest(unittest.TestCase):
             "2026-12-30 08:00:02,200 - INFO -    parser.api.client.EncarAPIError: Доступ запрещен (403): https://api.encar.com token=abc a@b.com <x>\n"
             "2026-12-30 08:00:02,300 - ERROR - ❌ Scraping Encar vehicles - Failed (exit code 1)\n"
             "2026-12-30 08:00:02,400 - ERROR - Scraping phase failed\n", "utf-8")
-        html = email_report.build("Pipeline Failed - Scraping", "x", {}, self.dir, self.log)[1]
+        html = self.final("Pipeline Failed - Scraping")[1]
         self.assertIn("EncarAPIError: Доступ запрещен (403): https://api.encar.com token=[hidden] [hidden] &lt;x&gt;", html)
         self.assertNotIn("exit code", html)
         # Сторож видит ошибку из последнего запуска
+        (self.dir / email_report.HELD_NAME).unlink()
         empty = self.dir / "pipeline_20261230_090000.log"
         empty.touch()
         self.log.rename(self.dir / "pipeline_20261230_080000.log")
@@ -148,10 +182,11 @@ class EmailReportTest(unittest.TestCase):
         self.assertIn("(403)", html)
 
     def test_failure_and_watchdog(self):
-        subject, html = email_report.build("Pipeline Failed - Scraping", "x", {}, self.dir, self.log)
+        subject, html = self.final("Pipeline Failed - Scraping")
         self.assertEqual(subject, "❌ Daily run failed: scraping")
         self.assertIn("VPN", html)
         self.assertIn("➖ <b>Encar:</b> not finished<br>➖ <b>Bobaedream:</b> not finished", html)
+        (self.dir / email_report.HELD_NAME).unlink()
         subject, html = email_report.build("Pipeline Watchdog - Gave Up", "a <b>", None, self.dir, self.log)
         self.assertEqual(subject, "⚠️ Gave Up")
         self.assertIn("a &lt;b&gt;", html)

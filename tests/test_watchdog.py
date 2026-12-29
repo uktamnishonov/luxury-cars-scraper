@@ -56,10 +56,12 @@ class WatchdogTest(unittest.TestCase):
         self.assertEqual(self.calls, ["start"] * 3 + ["Pipeline Watchdog - Gave Up"])
         self.assertIn("1/3", watchdog.check(NOW + timedelta(days=1)))
 
-    def test_retries_when_only_encar_failed(self):
+    def test_retries_when_one_site_failed(self):
         self.log("pipeline_20261230_080001.log", "❌ Encar недоступен\nPIPELINE COMPLETED SUCCESSFULLY")
         self.assertIn("restarted", watchdog.check(NOW))
         self.log("pipeline_20261230_083001.log", "❌ Bobaedream недоступен\nPIPELINE COMPLETED SUCCESSFULLY")
+        self.assertIn("restarted", watchdog.check(NOW))
+        self.log("pipeline_20261230_090001.log", "PIPELINE COMPLETED SUCCESSFULLY")
         self.assertEqual(watchdog.check(NOW), "ok")
 
     def test_hung_run_is_stopped_first(self):
@@ -71,9 +73,20 @@ class WatchdogTest(unittest.TestCase):
     def test_blocked_by_encar_alerts_once_and_recovers(self):
         self.reachable = False
         watchdog.check(NOW)
+        self.assertIn("waiting", watchdog.check(NOW))
+        self.assertEqual(self.calls, [])
+        watchdog.check(NOW)
         watchdog.check(NOW)
         self.assertEqual(self.calls, ["Pipeline Watchdog - Encar Unreachable"])
         self.reachable = True
+        for _ in range(5):
+            watchdog.check(NOW)
+        # Второго письма о сбое в тот же день нет
+        self.assertEqual(self.calls, ["Pipeline Watchdog - Encar Unreachable"] + ["start"] * 3)
+
+    def test_early_manual_run_does_not_hide_a_failed_daily_run(self):
+        self.log("pipeline_20261230_063656.log", "PIPELINE COMPLETED SUCCESSFULLY")
+        self.log("pipeline_20261230_080001.log", "failed")
         self.assertIn("restarted", watchdog.check(NOW))
 
     def test_size_alert_once_per_limit(self):

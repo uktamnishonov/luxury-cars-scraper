@@ -139,7 +139,11 @@ def send_email_notification(subject: str, body: str, stats: Dict = None) -> bool
         try:
             sys.path.append(str(SCRAPER_DIR))
             import email_report
-            nice_subject, html = email_report.build(subject, body, stats, SCRAPER_DATA_DIR, log_file)
+            email = email_report.build(subject, body, stats, SCRAPER_DATA_DIR, log_file)
+            if email is None:
+                logger.info("Email held: the watchdog retries first and sends it if that does not help")
+                return True
+            nice_subject, html = email
             msg.replace_header("Subject", nice_subject)
         except Exception as e:
             logger.error(f"Email design failed, sending the plain one: {e}")

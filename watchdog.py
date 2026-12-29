@@ -14,6 +14,7 @@ import requests
 
 from archive import archive
 from config.paths import DATA_DETAILS_DIR, DATA_DIR
+from email_report import needs_retry
 from parser.config.config import API_BASE_URL, API_LIST_ENDPOINT, DEFAULT_USER_AGENT
 
 TASK = "luxury-cars-scraper"
@@ -23,6 +24,7 @@ STATE_FILE = LOGS_DIR / "watchdog_state.json"
 DUE = (8, 30)  # Запуск в 08:00, полчаса запаса
 HUNG_AFTER = timedelta(minutes=45)
 MAX_RESTARTS = 3
+MAX_WAITS = 3  # Проверок без ответа Encar до письма, около часа
 SIZE_STATE_FILE = LOGS_DIR / "watchdog_size.json"
 SIZE_LIMITS_GB = (50, 100)
 
@@ -61,9 +63,7 @@ def pipeline_logs(now: datetime):
 
 
 def succeeded(log: Path) -> bool:
-    """Запуск, где Encar не ответил, тоже повторяем: на сайте остались его прежние данные"""
-    text = log.read_text("utf-8", errors="replace")
-    return "PIPELINE COMPLETED SUCCESSFULLY" in text and "Encar недоступен" not in text
+    return not needs_retry(log.read_text("utf-8", errors="replace"))
 
 
 def encar_reachable() -> bool:
@@ -98,14 +98,15 @@ def check(now: datetime) -> str:
         STATE_FILE.write_text(json.dumps(state), "utf-8")
 
     def alert(kind: str, body: str) -> str:
-        # Одно письмо каждого вида в день; неотправленное повторим в следующий раз
-        if kind not in state["alerts"] and send_email(f"Pipeline Watchdog - {kind}", body):
+        # Одно письмо о сбое в день; неотправленное повторим в следующий раз
+        if not state["alerts"] and send_email(f"Pipeline Watchdog - {kind}", body):
             state["alerts"].append(kind)
             save()
         return kind
 
     status, last_run = task_status()
-    logs = pipeline_logs(now)
+    # Удачный ручной запуск до 08:00 не заменяет ежедневный
+    logs = [p for p in pipeline_logs(now) if p.name >= f"pipeline_{now:%Y%m%d}_08"]
 
     hung = False
     if status == "Running":
@@ -124,13 +125,17 @@ def check(now: datetime) -> str:
             stop_task()
         return alert(
             "Gave Up",
-            f"The daily run still has a problem after {MAX_RESTARTS} restarts today. The website keeps the cars it has.",
+            f"The server tried {MAX_RESTARTS + 1} times today. It tries again tomorrow at 08:00 Korean time.",
         )
     if not encar_reachable():
+        state["waits"] = state.get("waits", 0) + 1
+        save()
+        if state["waits"] < MAX_WAITS:
+            return f"waiting for Encar {state['waits']}/{MAX_WAITS}"
         return alert(
             "Encar Unreachable",
-            "Encar refuses this server, so a restart will not help yet. Check that the VPN is disconnected. "
-            "The run restarts by itself once Encar answers.",
+            "Encar does not answer this server. Turn the VPN off if it is on. "
+            "The server tries again by itself once Encar answers, and you get an email when it works.",
         )
 
     if hung:
