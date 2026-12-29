@@ -76,6 +76,41 @@ def _won(price: int) -> str:
     return f"₩{price / 100:,.1f}M".replace(".0M", "M")  # Цена хранится в 10 000 вон
 
 
+def _clean(text: str) -> str:
+    """Письмо уходит наружу: без ключей и адресов, не длиннее пары строк"""
+    text = re.sub(r"[\w.+-]+@[\w-]+\.[\w.]+|\beyJ\S+|\b[A-Za-z0-9_-]{32,}\b", "[hidden]", text)
+    text = re.sub(r"(?i)\b(password|token|key|secret)\b(\W+)\S+", r"\1\2[hidden]", text)
+    return text if len(text) <= 300 else text[:300] + "..."
+
+
+def find_error(log: str) -> str:
+    """Последняя содержательная ошибка в логе"""
+    found = blocked = ""
+    for line in log.splitlines():
+        # Убираем даты, имена модулей и уровень в начале строки
+        line = re.sub(r"^(?:\s*\d{4}-\d\d-\d\d [\d:,]+ - (?:[\w.]+ - )?[A-Z]+ - )+", lambda m: "ERROR " if "ERROR" in m[0] else "", line).strip()
+        if re.search(r"exit code|phase failed|file found|Email ", line):
+            continue
+        if line.startswith("ERROR ") or re.match(r"❌|[\w.]*(?:Error|Exception)\b", line):
+            text = re.sub(r"^(?:ERROR )?(?:❌ )?", "", line)
+            # Итог "N ошибок подряд" не называет причину, она в предыдущей ошибке
+            if "ошибок подряд" in text:
+                blocked = "Stopped after too many errors in a row. Last one: "
+            else:
+                found = text
+    return _clean(blocked + found)
+
+
+def _error_block(error: str) -> str:
+    if not error:
+        return ""
+    return (
+        '<p style="margin:16px 0 4px;"><b>Error message</b></p>'
+        '<p style="margin:0;padding:10px;background:#f4f4f5;border-radius:8px;font-family:monospace;'
+        f'font-size:13px;word-break:break-word;">{escape(error)}</p>'
+    )
+
+
 def _table(rows: dict) -> str:
     def line(cells, style: str) -> str:
         return "<tr>" + "".join(
@@ -92,7 +127,8 @@ def _table(rows: dict) -> str:
 
 
 def _statuses(log: str, total: int) -> str:
-    bobae_ok = "Bobaedream недоступен" not in log
+    outage = re.search(r"Bobaedream недоступен[^:\n]*: (.*)", log)
+    bobae_ok = outage is None
     saved = re.findall(r"Success: (\d+)", log)
     errors = re.findall(r"Errors: (\d+)", log)
     if saved and errors:
@@ -100,9 +136,12 @@ def _statuses(log: str, total: int) -> str:
         supabase_ok = errors[-1] == "0"
     else:
         supabase, supabase_ok = f"{total:,} cars sent", True
+    # Encar сработал, но часть списков или автомобилей осталась с прежними данными
+    partial = re.search(r"Не обновлены: [1-9]|Неполный список", log)
+    reason = f". Error: {escape(find_error(log.split('Bobaedream: в списке')[0]))}" if partial else ""
     lines = [
-        (True, "Encar", "collected"),
-        (bobae_ok, "Bobaedream", "collected" if bobae_ok else "did not answer, earlier cars kept"),
+        (not partial, "Encar", f"partly collected, earlier data kept for the rest{reason}" if partial else "collected"),
+        (bobae_ok, "Bobaedream", "collected" if bobae_ok else f"failed, earlier cars kept. Error: {escape(_clean(outage[1]))}"),
         (supabase_ok, "Website database (Supabase)", supabase),
     ]
     return '<p style="margin:16px 0 0;">' + "<br>".join(
@@ -174,17 +213,21 @@ def build(subject: str, body: str, stats: Optional[dict], details_dir: Path, log
         return result
 
     kind = subject.rsplit(" - ", 1)[-1]
+    # Сторож пишет из нового процесса с пустым логом, ошибка - в логе запуска
+    logs = [p for p in sorted(log_file.parent.glob("pipeline_*.log")) if p.stat().st_size]
+    source = log_file if log_file.exists() and log_file.stat().st_size else (logs[-1] if logs else None)
+    error = _error_block(find_error(source.read_text("utf-8", errors="replace"))) if source else ""
     if subject.startswith("Pipeline Watchdog"):
         text = escape(body).replace("\n", "<br>")
-        return f"⚠️ {kind}", _page(AMBER, kind, f"<p>{text}</p>")
+        return f"⚠️ {kind}", _page(AMBER, kind, f"<p>{text}</p>" + (error if kind == "Gave Up" else ""))
 
     text = FAILURES.get(kind, body)
     content = (
-        f"<p>{escape(text)}</p>"
+        f"<p>{escape(text)}</p>{error}"
         "<p><b>Your website:</b> it should still show the earlier cars.</p>"
         "<p><b>What happens next:</b> the server tries again by itself, up to 3 times a day. "
         "You will get another email if that does not help.</p>"
         "<p><b>What you can check:</b> the server is online and its VPN is off.</p>"
-        f'<p style="font-size:12px;color:#52525b;">Log: {escape(log_file.name)}</p>'
+        f'<p style="font-size:12px;color:#52525b;">Full log on the server: {escape(log_file.name)}</p>'
     )
     return f"❌ Daily run failed: {kind.lower()}", _page(RED, "Today's run did not finish", content)
