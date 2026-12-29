@@ -1,0 +1,190 @@
+"""
+Письмо о ежедневном запуске: коротко, что изменилось на сайте.
+Вызывается из run_pipeline.py на сервере; при ошибке там отправляется простое письмо.
+"""
+
+import hashlib
+import json
+import re
+from datetime import datetime, timedelta
+from html import escape
+from pathlib import Path
+from typing import Optional, Tuple
+
+SITE_URL = "https://rich-holding.com"
+STATE_NAME = "last_report.json"  # Автомобили прошлого успешного запуска
+GREEN, RED, AMBER = "#15803d", "#b91c1c", "#b45309"
+
+SOURCES = ("Encar", "Bobaedream")
+# Меняются без изменений в самом автомобиле
+IGNORED = ("parsed_at", "modifyDateTime", "price", "id", "url")
+
+FAILURES = {
+    "Scraping": "The cars could not be collected. The usual reason is that the VPN is on, or Encar is refusing the server.",
+    "Filtering": "The cars were collected, but sorting them failed.",
+    "Import": "The cars were collected, but they could not be saved to the website.",
+}
+
+
+def load_cars(path: Path) -> dict:
+    cars = {}
+    with open(path, encoding="utf-8") as f:
+        for line in f:
+            d = json.loads(line)["details"]
+            cars[str(d["id"])] = {
+                "plate": d.get("vehnumber"),
+                "name": f"{d.get('brand')} {d.get('model')} {d.get('year')}",
+                "price": d.get("price"),
+                "url": d.get("url") or "",
+                "rest": hashlib.md5(
+                    json.dumps({k: v for k, v in d.items() if k not in IGNORED}, sort_keys=True).encode()
+                ).hexdigest(),
+                "source": "Bobaedream" if str(d["id"]).startswith("bobae-") else "Encar",
+            }
+    return cars
+
+
+def compare(now: dict, before: dict) -> dict:
+    """Числа по каждому сайту и самые большие снижения цены"""
+    # При повторной публикации ID меняется, номер автомобиля остается
+    unlisted = {car["plate"]: k for k, car in before.items() if k not in now and car["plate"]}
+    pairs = {}
+    for k, car in now.items():
+        old = k if k in before else unlisted.pop(car["plate"], None)
+        if old:
+            pairs[k] = old
+    matched = set(pairs.values())
+    both = [(now[k], before[old]) for k, old in pairs.items()]
+    priced = [(car, old["price"]) for car, old in both if old["price"] and car["price"] and car["price"] != old["price"]]
+    updated = [car for car, old in both if car["price"] == old["price"] and car["rest"] != old["rest"]]
+
+    def count(cars) -> dict:
+        sources = [car["source"] for car in cars]
+        return {source: sources.count(source) for source in SOURCES}
+
+    drops = sorted((c for c in priced if c[0]["price"] < c[1]), key=lambda c: c[0]["price"] - c[1])
+    return {
+        "New": count(car for k, car in now.items() if k not in pairs),
+        "Sold or removed": count(car for k, car in before.items() if k not in matched),
+        "Price changed": count(car for car, _ in priced),
+        "Other details updated": count(updated),
+        "drops": {source: [c for c in drops if c[0]["source"] == source][:3] for source in SOURCES},
+    }
+
+
+def _won(price: int) -> str:
+    return f"₩{price / 100:,.1f}M".replace(".0M", "M")  # Цена хранится в 10 000 вон
+
+
+def _table(rows: dict) -> str:
+    def line(cells, style: str) -> str:
+        return "<tr>" + "".join(
+            f'<td align="{"right" if i else "left"}" style="padding:8px 4px;border-bottom:1px solid #e4e4e7;{style}">{cell}</td>'
+            for i, cell in enumerate(cells)
+        ) + "</tr>"
+
+    body = line(["", *SOURCES, "Total"], "font-size:12px;color:#52525b;")
+    for name, counts in rows.items():
+        numbers = [counts[source] for source in SOURCES]
+        bold = "font-weight:bold;" if name == "On the website" else ""
+        body += line([name, *(f"{n:,}" for n in (*numbers, sum(numbers)))], bold)
+    return f'<table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="font-size:15px;">{body}</table>'
+
+
+def _statuses(log: str, total: int) -> str:
+    bobae_ok = "Bobaedream недоступен" not in log
+    saved = re.findall(r"Success: (\d+)", log)
+    errors = re.findall(r"Errors: (\d+)", log)
+    if saved and errors:
+        supabase = f"{int(saved[-1]):,} of {int(saved[-1]) + int(errors[-1]):,} cars saved"
+        supabase_ok = errors[-1] == "0"
+    else:
+        supabase, supabase_ok = f"{total:,} cars sent", True
+    lines = [
+        (True, "Encar", "collected"),
+        (bobae_ok, "Bobaedream", "collected" if bobae_ok else "did not answer, earlier cars kept"),
+        (supabase_ok, "Website database (Supabase)", supabase),
+    ]
+    return '<p style="margin:16px 0 0;">' + "<br>".join(
+        f"{'✅' if ok else '⚠️'} <b>{name}:</b> {text}" for ok, name, text in lines
+    ) + "</p>"
+
+
+def _page(color: str, title: str, content: str) -> str:
+    return (
+        '<html><body style="margin:0;padding:16px;background:#e4e4e7;font-family:Arial,sans-serif;">'
+        '<table role="presentation" align="center" width="100%" cellpadding="0" cellspacing="0" '
+        'style="max-width:520px;background:#ffffff;border-radius:12px;">'
+        f'<tr><td style="padding:20px 24px;background:{color};border-radius:12px 12px 0 0;color:#ffffff;">'
+        '<div style="font-size:13px;">Rich Holding daily cars</div>'
+        f'<div style="font-size:20px;font-weight:bold;">{escape(title)}</div></td></tr>'
+        f'<tr><td style="padding:20px 24px;font-size:15px;line-height:1.5;color:#27272a;">{content}</td></tr>'
+        "</table></body></html>"
+    )
+
+
+def _success(cars: dict, changes: Optional[dict], stats: dict, log: str, now: datetime) -> Tuple[str, str]:
+    subject = f"✅ {len(cars):,} cars on the website"
+    sources = [car["source"] for car in cars.values()]
+    rows = {"On the website": {source: sources.count(source) for source in SOURCES}}
+    drops = {}
+    if changes:
+        drops = changes.pop("drops")
+        rows.update(changes)
+        new, removed = (sum(changes[k].values()) for k in ("New", "Sold or removed"))
+        subject += f": {new:,} new, {removed:,} removed"
+    parts = [_table(rows), _statuses(log, len(cars))]
+    for source, cheaper in drops.items():
+        if not cheaper:
+            continue
+        items = "".join(
+            f'<li><a href="{escape(car["url"])}" style="color:#1d4ed8;">{escape(car["name"])}</a>: '
+            f"{_won(old)} → <b>{_won(car['price'])}</b></li>"
+            for car, old in cheaper
+        )
+        parts.append(
+            f'<p style="margin:16px 0 4px;"><b>Biggest price drops on {source}</b></p>'
+            f'<ul style="margin:0;padding-left:20px;">{items}</ul>'
+        )
+
+    minutes = round((now - datetime.fromisoformat(stats["start_time"])).total_seconds() / 60)
+    parts.append(
+        f'<p style="font-size:13px;color:#52525b;">Took {minutes} min. Next run: {_next_run(now)} Korean time.</p>'
+        f'<p><a href="{SITE_URL}/collections" style="color:#1d4ed8;">Open the website</a></p>'
+    )
+    return subject, _page(GREEN, f"{len(cars):,} cars are on the website", "".join(parts))
+
+
+def _next_run(now: datetime) -> str:
+    run = now.replace(hour=8, minute=0, second=0, microsecond=0)
+    if run <= now:
+        run += timedelta(days=1)
+    return f"{run:%d %b}, 08:00"
+
+
+def build(subject: str, body: str, stats: Optional[dict], details_dir: Path, log_file: Path) -> Tuple[str, str]:
+    """Возвращает тему и HTML письма"""
+    now = datetime.now()
+    if subject == "Pipeline Completed Successfully":
+        cars = load_cars(max(details_dir.glob("filtered_cars_*.jsonl"), key=lambda p: p.stat().st_mtime))
+        state = log_file.parent / STATE_NAME
+        before = json.loads(state.read_text("utf-8")) if state.exists() else None
+        result = _success(cars, before and compare(cars, before), stats, log_file.read_text("utf-8", errors="replace"), now)
+        state.write_text(json.dumps(cars, ensure_ascii=False), "utf-8")
+        return result
+
+    kind = subject.rsplit(" - ", 1)[-1]
+    if subject.startswith("Pipeline Watchdog"):
+        text = escape(body).replace("\n", "<br>")
+        return f"⚠️ {kind}", _page(AMBER, kind, f"<p>{text}</p>")
+
+    text = FAILURES.get(kind, body)
+    content = (
+        f"<p>{escape(text)}</p>"
+        "<p><b>Your website:</b> it should still show the earlier cars.</p>"
+        "<p><b>What happens next:</b> the server tries again by itself, up to 3 times a day. "
+        "You will get another email if that does not help.</p>"
+        "<p><b>What you can check:</b> the server is online and its VPN is off.</p>"
+        f'<p style="font-size:12px;color:#52525b;">Log: {escape(log_file.name)}</p>'
+    )
+    return f"❌ Daily run failed: {kind.lower()}", _page(RED, "Today's run did not finish", content)
