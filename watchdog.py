@@ -12,7 +12,8 @@ from pathlib import Path
 
 import requests
 
-from config.paths import DATA_DIR
+from archive import archive
+from config.paths import DATA_DETAILS_DIR, DATA_DIR
 from parser.config.config import API_BASE_URL, API_LIST_ENDPOINT, DEFAULT_USER_AGENT
 
 TASK = "luxury-cars-scraper"
@@ -163,6 +164,11 @@ if __name__ == "__main__":
     result = check(datetime.now())
     # Перезапуск важнее, поэтому размер проверяем после него
     result += f", {check_size()}"
+    if task_status()[0] == "Ready":
+        try:
+            result += f", {archive(LOGS_DIR, DATA_DETAILS_DIR)}"
+        except Exception as e:
+            result += f", archive failed: {e}"
     with open(LOGS_DIR / "watchdog.log", "a", encoding="utf-8") as f:
         f.write(f"{datetime.now():%Y-%m-%d %H:%M:%S} {result}\n")
     print(result)
