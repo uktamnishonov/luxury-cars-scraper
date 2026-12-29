@@ -12,6 +12,7 @@ from pathlib import Path
 
 import requests
 
+from config.paths import DATA_DIR
 from parser.config.config import API_BASE_URL, API_LIST_ENDPOINT, DEFAULT_USER_AGENT
 
 TASK = "luxury-cars-scraper"
@@ -21,6 +22,8 @@ STATE_FILE = LOGS_DIR / "watchdog_state.json"
 DUE = (8, 30)  # Запуск в 08:00, полчаса запаса
 HUNG_AFTER = timedelta(minutes=45)
 MAX_RESTARTS = 3
+SIZE_STATE_FILE = LOGS_DIR / "watchdog_size.json"
+SIZE_LIMITS_GB = (50, 100)
 
 
 def powershell(command: str) -> str:
@@ -136,8 +139,30 @@ def check(now: datetime) -> str:
     return f"restarted ({'hung' if hung else 'failed or missed'}) {state['restarts']}/{MAX_RESTARTS}"
 
 
+def used_gb() -> float:
+    files = (p for folder in (LOGS_DIR, DATA_DIR) for p in folder.rglob("*") if p.is_file())
+    return sum(p.stat().st_size for p in files) / 1024**3
+
+
+def check_size() -> str:
+    """Одно письмо на каждый порог; после очистки порог снова активен"""
+    used = used_gb()
+    passed = max((limit for limit in SIZE_LIMITS_GB if used > limit), default=0)
+    alerted = json.loads(SIZE_STATE_FILE.read_text("utf-8")) if SIZE_STATE_FILE.exists() else 0
+    if passed > alerted and not send_email(
+        f"Pipeline Watchdog - Files over {passed} GB",
+        f"Scraper logs and car data now take {used:.0f} GB. Nothing was deleted.\n{LOGS_DIR}\n{DATA_DIR}",
+    ):
+        return f"{used:.1f} GB, email failed"
+    if passed != alerted:
+        SIZE_STATE_FILE.write_text(json.dumps(passed), "utf-8")
+    return f"{used:.1f} GB"
+
+
 if __name__ == "__main__":
     result = check(datetime.now())
+    # Перезапуск важнее, поэтому размер проверяем после него
+    result += f", {check_size()}"
     with open(LOGS_DIR / "watchdog.log", "a", encoding="utf-8") as f:
         f.write(f"{datetime.now():%Y-%m-%d %H:%M:%S} {result}\n")
     print(result)

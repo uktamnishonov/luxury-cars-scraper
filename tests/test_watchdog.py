@@ -21,6 +21,7 @@ class WatchdogTest(unittest.TestCase):
         for name, value in {
             "LOGS_DIR": self.logs,
             "STATE_FILE": self.logs / "state.json",
+            "SIZE_STATE_FILE": self.logs / "size.json",
             "task_status": lambda: self.status,
             "stop_task": lambda: self.calls.append("stop"),
             "start_task": lambda: self.calls.append("start"),
@@ -68,6 +69,21 @@ class WatchdogTest(unittest.TestCase):
         self.assertEqual(self.calls, ["Pipeline Watchdog - Encar Unreachable"])
         self.reachable = True
         self.assertIn("restarted", watchdog.check(NOW))
+
+    def test_size_alert_once_per_limit(self):
+        for used in (44, 51, 60, 101, 120, 40, 52):
+            with patch.object(watchdog, "used_gb", lambda: used):
+                watchdog.check_size()
+        self.assertEqual(
+            [c.rsplit("over ")[1] for c in self.calls], ["50 GB", "100 GB", "50 GB"]
+        )
+
+    def test_size_alert_retries_unsent_email(self):
+        with patch.object(watchdog, "used_gb", lambda: 51), patch.object(
+            watchdog, "send_email", lambda *a: False
+        ):
+            self.assertIn("email failed", watchdog.check_size())
+        self.assertFalse(watchdog.SIZE_STATE_FILE.exists())
 
 
 if __name__ == "__main__":
