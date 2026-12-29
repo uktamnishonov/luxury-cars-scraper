@@ -67,7 +67,8 @@ class EmailReportTest(unittest.TestCase):
         self.log.write_text("❌ Bobaedream недоступен, берем прежние данные: 503 Server Error", "utf-8")
         subject, html = self.run_with((1, "a", 1))
         self.assertEqual(subject, "⚠️ 1 cars on the website")
-        self.assertIn("earlier cars kept. Error: 503 Server Error", html)
+        self.assertIn("earlier cars kept. The site itself is having problems. It is usually temporary.", html)
+        self.assertIn("(503 Server Error)", html)
         self.assertIn("background:#facc15;border-radius:12px 12px 0 0;color:#18181b", html)
 
     def test_too_many_errors_names_the_cause(self):
@@ -80,12 +81,25 @@ class EmailReportTest(unittest.TestCase):
             "Stopped after too many errors in a row. Last one: [9/20] ✗ ID 8: 403 Forbidden",
         )
 
+    def test_errors_are_explained_simply(self):
+        for error, words in {
+            "[503/900] ✗ ID 404: 403 Client Error: Forbidden": "refused",
+            "407 Client Error: Proxy Authentication Required": "VPN or proxy",
+            "Failed to resolve 'api.encar.com' (getaddrinfo failed)": "internet",
+            "HTTPSConnectionPool: Read timed out. (read timeout=30)": "too long",
+            "429 Client Error": "too many requests",
+            "страница 3 из 31 пуста": "unexpected page",
+        }.items():
+            self.assertIn(words, email_report.explain(error), error)
+        self.assertEqual(email_report.explain("[503/900] ✗ ID 404: странное"), "")
+
     def test_partial_encar_run(self):
         self.log.write_text(
             "2026-12-30 08:00:02 - parser.x - ERROR - [3/20] ✗ ID 2: timed out\n"
             "2026-12-30 08:00:03 - parser.x - WARNING -   Не обновлены: 1\n", "utf-8")
         html = self.run_with((1, "a", 1))[1]
-        self.assertIn("⚠️ <b>Encar:</b> partly collected, earlier data kept for the rest. Error: [3/20] ✗ ID 2: timed out", html)
+        self.assertIn("⚠️ <b>Encar:</b> partly collected, earlier data kept for the rest. The site took too long to answer.", html)
+        self.assertIn("([3/20] ✗ ID 2: timed out)", html)
 
     def test_failure_quotes_the_real_error(self):
         self.log.write_text(

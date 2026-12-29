@@ -112,11 +112,33 @@ def find_error(log: str) -> str:
     return _clean(blocked + found)
 
 
+# Порядок важен: первая подходящая причина
+MEANINGS = (
+    (r"getaddrinfo|resolve|unreachable|ENOTFOUND", "The server could not reach the internet or find the site."),
+    (r"\b407\b|proxy", "A VPN or proxy is blocking the connection. Turn it off on the server."),
+    (r"\b429\b|too many requests", "The site says we sent too many requests. It should work again later."),
+    (r"\b(401|403|404)\b", "The site refused our request. Often the VPN is on, or the site is blocking the server."),
+    (r"\b5\d\d\b", "The site itself is having problems. It is usually temporary."),
+    (r"time[d ]*out", "The site took too long to answer. It is usually temporary."),
+    (r"connection|RemoteDisconnected|fetch failed", "The connection was lost. It is usually temporary."),
+    (r"пуста|неожиданн", "The site sent an unexpected page. It may be blocking us or have changed its design."),
+)
+
+
+def explain(error: str) -> str:
+    text = re.sub(r"\[\d+/\d+\]|\bID \d+", "", error)  # Номера автомобилей - не коды ошибок
+    return next((meaning for pattern, meaning in MEANINGS if re.search(pattern, text, re.I)), "")
+
+
+def _inline_error(error: str) -> str:
+    return f"{explain(error)} <span style=\"color:#52525b;font-size:13px;\">({escape(error)})</span>".strip()
+
+
 def _error_block(error: str) -> str:
     if not error:
         return ""
     return (
-        '<p style="margin:16px 0 4px;"><b>Error message</b></p>'
+        f'<p style="margin:16px 0 4px;"><b>What went wrong:</b> {explain(error) or "see the message below."}</p>'
         '<p style="margin:0;padding:10px;background:#f4f4f5;border-radius:8px;font-family:monospace;'
         f'font-size:13px;word-break:break-word;">{escape(error)}</p>'
     )
@@ -155,10 +177,10 @@ def _statuses(log: str, total: int) -> Tuple[str, bool]:
         supabase, supabase_ok = f"{total:,} cars sent", True
     # Encar сработал, но часть списков или автомобилей осталась с прежними данными
     partial = re.search(r"Не обновлены: [1-9]|Неполный список", log)
-    reason = f". Error: {escape(find_error(log.split('Bobaedream: в списке')[0]))}" if partial else ""
+    reason = f". {_inline_error(find_error(log.split('Bobaedream: в списке')[0]))}" if partial else ""
     lines = [
         (not partial, "Encar", f"partly collected, earlier data kept for the rest{reason}" if partial else "collected"),
-        (bobae_ok, "Bobaedream", "collected" if bobae_ok else f"failed, earlier cars kept. Error: {escape(_clean(outage[1]))}"),
+        (bobae_ok, "Bobaedream", "collected" if bobae_ok else f"failed, earlier cars kept. {_inline_error(_clean(outage[1]))}"),
         (supabase_ok, DATABASE, supabase),
     ]
     return _lines([("✅" if ok else "⚠️", name, text) for ok, name, text in lines]), all(ok for ok, _, _ in lines)
