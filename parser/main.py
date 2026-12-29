@@ -18,6 +18,7 @@ if sys.platform.startswith("win") and sys.stdout.encoding != 'utf-8':
         pass
 
 from logger.logging import get_parser_logger
+from parser.collectors import bobaedream
 from parser.collectors.details_fetcher import VehicleDetailsFetcher
 from parser.collectors.id_collector import CarIDCollector
 
@@ -70,7 +71,7 @@ def fetch_details(
 
     fetcher = VehicleDetailsFetcher(check_history=check_history)
     try:
-        fetcher.fetch_details(
+        path = fetcher.fetch_details(
             vehicle_ids=vehicle_ids,
             skip_existing=skip_existing,
             translate=translate,
@@ -79,6 +80,9 @@ def fetch_details(
         )
     finally:
         fetcher.close()
+
+    if path and vehicle_ids is None:
+        bobaedream.append_cars(path)
 
 
 def main():

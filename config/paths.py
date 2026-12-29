@@ -24,6 +24,7 @@ DUPLICATED_IDS_FILE = DATA_DIR / "duplicated_ids.json"
 DATA_DETAILS_DIR = DATA_DIR / "details"
 # Все загруженные автомобили: между запусками обновляются только изменения
 CARS_STORE_FILE = DATA_DIR / "cars_store.jsonl"
+BOBAE_STORE_FILE = DATA_DIR / "bobae_store.jsonl"
 
 
 # Пути парсера

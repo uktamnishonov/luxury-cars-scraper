@@ -116,14 +116,15 @@ class VehicleDetailsFetcher:
         return {i: listings.get(i) for i in data["ids"]}
 
     @staticmethod
-    def _load_store() -> Dict[str, dict]:
+    def _load_store(path: Optional[Path] = None) -> Dict[str, dict]:
         """Загружает ранее полученные автомобили. Для одного ID действует последняя запись"""
+        path = path or CARS_STORE_FILE
         store = {}
-        if not CARS_STORE_FILE.exists():
+        if not path.exists():
             return store
 
         valid_size = 0
-        with open(CARS_STORE_FILE, "rb") as f:
+        with open(path, "rb") as f:
             for line in f:
                 # Последняя строка могла оборваться при аварийной остановке
                 if not line.endswith(b"\n"):
@@ -131,7 +132,7 @@ class VehicleDetailsFetcher:
                 record = json.loads(line)
                 store[record["id"]] = record
                 valid_size += len(line)
-        os.truncate(CARS_STORE_FILE, valid_size)
+        os.truncate(path, valid_size)
         return store
 
     @staticmethod
@@ -271,7 +272,7 @@ class VehicleDetailsFetcher:
         translate: bool = True,
         process_data: bool = True,
         apply_data_filters: Optional[bool] = None,
-    ):
+    ) -> Optional[Path]:
         """
         Загружает новые и изменившиеся автомобили, убирает снятые с продажи
         и записывает полный актуальный список в новый файл.
@@ -293,7 +294,7 @@ class VehicleDetailsFetcher:
 
         if not listings:
             logger.warning("Нет ID для обработки")
-            return
+            return None
 
         if apply_data_filters is None:
             apply_data_filters = FILTER_CONFIG.get("enabled", False)
@@ -353,6 +354,8 @@ class VehicleDetailsFetcher:
         # Статистика обработки данных
         if process_data:
             self.processor.print_statistics()
+
+        return path
 
     def fetch_single_car_details(
         self,

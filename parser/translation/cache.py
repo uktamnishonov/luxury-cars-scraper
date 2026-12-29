@@ -113,12 +113,16 @@ FUEL = {
     "플러그인하이브리드": "Plug-in Hybrid",
     "수소": "Hydrogen",
     "가솔린+LPG": "Gasoline + LPG",
+    "가솔린+전기": "Hybrid",
+    "디젤+전기": "Hybrid",
+    "기타": "Other",
 }
 
 # Коробки передач
 TRANSMISSION = {
     "오토": "Automatic",
     "자동": "Automatic",
+    "세미오토": "Semi-Automatic",
     "수동": "Manual",
     "CVT": "CVT",
     "DCT": "DCT",
